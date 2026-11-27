@@ -104,7 +104,7 @@ function Waveform({ start, end }: { start: number; end: number }) {
       if (!peaks) return
 
       // The waveform takes its color from the look's token, like every other surface.
-      context.fillStyle = getComputedStyle(element).getPropertyValue('--wave').trim() || '#4fc3f7'
+      context.fillStyle = getComputedStyle(element).getPropertyValue('--wave').trim() || '#ffb066'
       // One filled envelope mirrored around the middle. Behind the word it reads as a soft shape;
       // separate bars would make vertical stripes that fight the letters' strokes.
       const steps = Math.max(1, Math.floor(width / WAVE_STEP))

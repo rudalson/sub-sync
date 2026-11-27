@@ -2,49 +2,49 @@
  * Sub Sync look: the Stageshow dark look (MIT, Copyright (c) 2026 Benji Taylor,
  * .agents/skills/stageshow/kit/stage.css) mapped onto the product. Surfaces step up in
  * lightness instead of casting shadows, edges are hairline rings drawn inside the box,
- * text has three inks, and the one accent is the product's own cyan from its app icon.
+ * text has three inks, and the one accent is the product's own bright warm orange from its app icon.
  */
 :root {
   color-scheme: dark;
 
-  /* Surfaces, darkest to lightest */
-  --canvas: #111113;
-  --surface: #1a1a1d;
-  --chrome: #1d1d20;
-  --raised: #26262a;
-  --well: #0e0e10;
+  /* Surfaces, darkest to lightest (warm dark charcoal) */
+  --canvas: #131110;
+  --surface: #1d1a18;
+  --chrome: #211d1b;
+  --raised: #2b2623;
+  --well: #0f0d0c;
 
   /* Translucent inks for fills and rings */
-  --ink-1: rgba(255, 255, 255, .05);
-  --ink-2: rgba(255, 255, 255, .07);
-  --ink-3: rgba(255, 255, 255, .1);
-  --ink-4: rgba(255, 255, 255, .13);
-  --ink-5: rgba(255, 255, 255, .2);
-  --line: rgba(255, 255, 255, .08);
-  --line-faint: rgba(255, 255, 255, .05);
+  --ink-1: rgba(255, 248, 240, .05);
+  --ink-2: rgba(255, 248, 240, .07);
+  --ink-3: rgba(255, 248, 240, .1);
+  --ink-4: rgba(255, 248, 240, .13);
+  --ink-5: rgba(255, 248, 240, .2);
+  --line: rgba(255, 248, 240, .08);
+  --line-faint: rgba(255, 248, 240, .05);
 
   /* Text and icons */
-  --text-strong: #ececee;
-  --text: #9d9da1;
-  --text-faint: #6c6c70;
-  --icon: #9a9aa0;
+  --text-strong: #f2ece6;
+  --text: #a89f96;
+  --text-faint: #736b63;
+  --icon: #b8a391;
 
-  /* The product's accent (Stageshow's default would be #3b82f6) */
-  --accent: #29b6f6;
-  --accent-soft: rgba(41, 182, 246, .16);
+  /* The product's accent (warm bright orange) */
+  --accent: #ff922e;
+  --accent-soft: rgba(255, 146, 46, .16);
   --accent-text: color-mix(in srgb, var(--accent) 70%, #fff);
-  --on-accent: #06202c;
-  --wave: #4fc3f7;
-  --one-shot-from: #7c5cff;
-  --one-shot-to: #e0569b;
+  --on-accent: #261102;
+  --wave: #ffb066;
+  --one-shot-from: #ff7b29;
+  --one-shot-to: #ffb03a;
 
   /* Status */
   --success: #22c55e;
   --success-soft: rgba(34, 197, 94, .16);
   --success-text: #4ade80;
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, .18);
-  --warning-text: #fbbf24;
+  --warning: #eab308;
+  --warning-soft: rgba(234, 179, 8, .18);
+  --warning-text: #fde047;
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, .16);
   --danger-text: #fca5a5;
@@ -240,7 +240,7 @@ kbd {
 button.chip-content { position: relative; display: block; width: 100%; min-width: 0; min-height: 0; padding: 3px 8px; overflow: hidden; border-radius: inherit; background: transparent; box-shadow: none; font-weight: 400; text-align: left; }
 button.chip-content:hover:not(:disabled) { background: transparent; }
 /* Words are the content here, so they stay bright over the waveform rather than taking the muted ink */
-.chip-label { position: relative; display: block; max-width: 100%; color: #dcdce0; font-size: 13px; font-weight: 500; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.chip-label { position: relative; display: block; max-width: 100%; color: #e3ddd6; font-size: 13px; font-weight: 500; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 .chip:hover .chip-label { color: var(--text-strong); }
 .chip.active .chip-label { color: #fff; font-weight: 600; }
 .chip-silence .chip-label { color: var(--text-faint); }
@@ -316,9 +316,9 @@ button.edge:hover:not(:disabled), button.edge:active:not(:disabled) { background
 .job-percent { margin-right: auto; color: var(--text); font: 13px var(--mono); font-variant-numeric: tabular-nums; }
 
 /* 영상 한번에: the one bright control, and its checklist in the job window */
-.one-shot-button { background: linear-gradient(135deg, var(--one-shot-from), var(--one-shot-to)); color: #fff; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 2px 10px rgba(124, 92, 255, .35); font-weight: 650; }
-.one-shot-button:hover:not(:disabled) { background: linear-gradient(135deg, color-mix(in srgb, var(--one-shot-from), #fff 12%), color-mix(in srgb, var(--one-shot-to), #fff 12%)); }
-.one-shot-button svg { color: #fff; }
+.one-shot-button { background: linear-gradient(135deg, var(--one-shot-from), var(--one-shot-to)); color: var(--on-accent); box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 2px 12px rgba(255, 146, 46, .35); font-weight: 650; }
+.one-shot-button:hover:not(:disabled) { background: linear-gradient(135deg, color-mix(in srgb, var(--one-shot-from), #fff 14%), color-mix(in srgb, var(--one-shot-to), #fff 14%)); }
+.toolbar .one-shot-button svg, .one-shot-button svg { color: var(--on-accent); }
 .one-shot-steps { display: flex; flex-wrap: wrap; gap: 6px 4px; margin: 0; padding: 0; list-style: none; counter-reset: step; font-size: 13px; }
 .one-shot-steps li { display: flex; align-items: center; gap: 6px; color: var(--text-strong); counter-increment: step; }
 .one-shot-steps li::before { content: counter(step); display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font: 600 12px var(--mono); }
