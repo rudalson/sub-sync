@@ -248,7 +248,7 @@ describe('project editing session', () => {
     const state = useStore.getState()
     expect(state.clips).toEqual(project.clips)
     expect(state.peaks).toEqual(Uint8Array.from(project.waveform!.peaks))
-    expect(state.settings).toEqual(project.settings)
+    expect(state.settings).toEqual({ ...project.settings, agent: 'auto' })
     expect(state.srtPath).toBe(project.srtPath)
     expect(state.follow).toBe(false)
     expect(state.past).toEqual([])
@@ -281,7 +281,7 @@ describe('project editing session', () => {
     expect(state.media).toEqual(media)
     expect(state.projectPath).toBe('C:\\Projects\\편집.subsync')
     expect(state.clips).toEqual(project.clips)
-    expect(state.settings).toEqual(project.settings)
+    expect(state.settings).toEqual({ ...project.settings, agent: 'auto' })
     expect(state.job).toBeNull()
   })
 
@@ -432,10 +432,17 @@ describe('project editing session', () => {
   it('restores a version 2 autosave directly when the video is opened', async () => {
     api.loadProject.mockResolvedValue(makeProject())
     await useStore.getState().openMedia()
-    expect(useStore.getState().settings).toEqual(makeProject().settings)
+    expect(useStore.getState().settings).toEqual({ ...makeProject().settings, agent: 'auto' })
     expect(useStore.getState().peaks).toEqual(Uint8Array.from(makeProject().waveform!.peaks))
     expect(api.loadPeaks).not.toHaveBeenCalled()
     expect(usePlayback.getState().time).toBe(42.625)
+  })
+
+  it('keeps the agent CLI chosen on this computer when a project saved with another is opened', async () => {
+    useStore.setState({ settings: { ...useStore.getState().settings, agent: 'claude' } })
+    api.loadProject.mockResolvedValue({ ...makeProject(), settings: { ...makeProject().settings, agent: 'agy' } })
+    await useStore.getState().openMedia()
+    expect(useStore.getState().settings.agent).toBe('claude')
   })
 
   it('flushes the old video snapshot before switching so delayed writes never mix two videos', async () => {

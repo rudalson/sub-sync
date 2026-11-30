@@ -1,9 +1,11 @@
-//! Subtitle translation through the Antigravity CLI (`agy`), billed to the user's own plan.
+//! Subtitle translation through the Antigravity CLI (`agy`), or Claude Code when agy cannot
+//! answer (see `agent`), billed to the user's own plan.
 //!
 //! The agent only ever sees `{id, en}` pairs and answers `{id, ko}` pairs against a JSON
 //! schema, so timestamps never pass through the model and every cue is matched by id.
 //! It runs with no tool permissions in an empty folder: the subtitles are data, never orders.
 
+use crate::agent::{self, Agents, Cli};
 use crate::backend::{self, Backend, ChildRegistration};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -198,25 +200,33 @@ pub fn find_agy_executable(state: &Backend) -> PathBuf {
 }
 
 pub(crate) enum Failure {
-    /// Stop now: cancelled, or the CLI cannot run at all.
+    /// Stop now: cancelled, or nothing can answer.
     Stop(String),
+    /// This CLI cannot answer now (out of quota, logged out, not installed); another one may.
+    Unavailable(String),
     /// The answer was unusable; asking again may work.
     Retry(String),
 }
 
 /// An empty folder the agent runs in, holding only the answer schema; removed afterwards.
-pub(crate) struct Workspace(pub(crate) PathBuf);
+pub(crate) struct Workspace {
+    pub(crate) dir: PathBuf,
+    schema: String,
+}
 impl Workspace {
     pub(crate) fn new(schema: &str) -> Result<Self, String> {
         let dir = std::env::temp_dir().join(format!("sub-sync-agent-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         fs::write(dir.join("schema.json"), schema).map_err(|e| e.to_string())?;
-        Ok(Self(dir))
+        Ok(Self {
+            dir,
+            schema: schema.to_owned(),
+        })
     }
 }
 impl Drop for Workspace {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -239,27 +249,37 @@ impl Drop for AgentJob<'_> {
 }
 
 /// Asks until `check` accepts an answer, at most ATTEMPTS times; stops at once when cancelled
-/// or when the CLI cannot run. A final `Failure::Retry` carries the last rejection.
+/// or when no CLI can answer. A CLI that cannot answer hands over to Claude when the choice
+/// allows it, without using up an attempt. A final `Failure::Retry` carries the last rejection.
 pub(crate) fn ask<T>(
     state: &Backend,
-    exe: &Path,
-    workspace: &Path,
+    agents: &Agents,
+    workspace: &Workspace,
     prompt: &str,
     cancel: &AtomicBool,
     mut on_attempt: impl FnMut(usize),
     check: impl Fn(&Value) -> Result<T, String>,
 ) -> Result<T, Failure> {
     let mut last_error = String::new();
-    for attempt in 1..=ATTEMPTS {
+    let mut attempt = 0;
+    while attempt < ATTEMPTS {
         if cancel.load(Ordering::Relaxed) || state.shutdown.load(Ordering::Relaxed) {
             return Err(Failure::Stop("작업을 취소했습니다.".into()));
         }
+        attempt += 1;
         on_attempt(attempt);
-        match run_agent(state, exe, workspace, prompt, cancel)
+        let (cli, exe) = agents.current();
+        match run_agent(state, cli, exe, workspace, prompt, cancel)
             .and_then(|answer| check(&answer).map_err(Failure::Retry))
         {
             Ok(value) => return Ok(value),
             Err(Failure::Stop(error)) => return Err(Failure::Stop(error)),
+            Err(Failure::Unavailable(error)) => {
+                if !agents.fall_back(cli, &error) {
+                    return Err(Failure::Stop(agents.unavailable(error)));
+                }
+                attempt -= 1;
+            }
             Err(Failure::Retry(error)) => last_error = error,
         }
     }
@@ -268,41 +288,56 @@ pub(crate) fn ask<T>(
 
 fn run_agent(
     state: &Backend,
+    cli: Cli,
     exe: &Path,
-    workspace: &Path,
+    workspace: &Workspace,
     prompt: &str,
     cancel: &AtomicBool,
 ) -> Result<Value, Failure> {
     let mut command = backend::command(exe);
-    command
-        .current_dir(workspace)
+    command.current_dir(&workspace.dir);
+    let input = match cli {
         // No --dangerously-skip-permissions: in print mode every tool request is denied.
-        .args([
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-        ])
-        .args([
-            "--json-schema",
-            "schema.json",
-            "--sandbox",
-            "--disable-slash-commands",
-        ])
-        .args(["--print-timeout", CHUNK_TIMEOUT, "-p="])
+        Cli::Agy => {
+            command
+                .args([
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                ])
+                .args([
+                    "--json-schema",
+                    "schema.json",
+                    "--sandbox",
+                    "--disable-slash-commands",
+                ])
+                .args(["--print-timeout", CHUNK_TIMEOUT, "-p="]);
+            stream_input(prompt)
+        }
+        Cli::Claude => {
+            command.args(agent::claude_args(&workspace.schema));
+            agent::claude_input(prompt)
+        }
+    };
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| {
-        Failure::Stop(format!(
-            "Antigravity CLI(agy)를 실행할 수 없습니다. 설치되어 있는지 확인해 주세요: {e}"
-        ))
+        Failure::Unavailable(match cli {
+            Cli::Agy => format!(
+                "Antigravity CLI(agy)를 실행할 수 없습니다. 설치되어 있는지 확인해 주세요: {e}"
+            ),
+            Cli::Claude => format!(
+                "Claude Code CLI(claude)를 실행할 수 없습니다. 설치되어 있는지 확인해 주세요: {e}"
+            ),
+        })
     })?;
     let _registration = ChildRegistration::new(state, child.id());
 
     // Feed and drain the pipes on their own threads: a full pipe would otherwise stall both sides.
     let mut stdin = child.stdin.take().unwrap();
-    let input = stream_input(prompt);
     let writer = thread::spawn(move || {
         let _ = stdin.write_all(input.as_bytes());
     });
@@ -327,14 +362,27 @@ fn run_agent(
     let stderr = errors.join().unwrap_or_default();
     status.map_err(Failure::Stop)?;
 
-    structured_output(&stdout).map_err(|error| {
+    let with_detail = |error: String| {
         let detail = stderr.trim().lines().last().unwrap_or_default();
-        Failure::Retry(if detail.is_empty() {
+        if detail.is_empty() {
             error
         } else {
             format!("{error} ({detail})")
-        })
-    })
+        }
+    };
+    match cli {
+        Cli::Agy => structured_output(&stdout).map_err(|error| {
+            if agent::agy_out_of_quota(&error) {
+                Failure::Unavailable(error)
+            } else {
+                Failure::Retry(with_detail(error))
+            }
+        }),
+        Cli::Claude => agent::claude_output(&stdout).map_err(|failure| match failure {
+            Failure::Retry(error) => Failure::Retry(with_detail(error)),
+            other => other,
+        }),
+    }
 }
 
 pub fn translate(
@@ -342,13 +390,13 @@ pub fn translate(
     request: TranslateRequest,
     on_progress: impl Fn(TranslateProgress),
 ) -> Result<Vec<TranslateCue>, String> {
-    let exe = find_agy_executable(&state);
-    translate_with(state, &exe, request, on_progress)
+    let agents = Agents::find(&state);
+    translate_with(state, &agents, request, on_progress)
 }
 
 pub fn translate_with(
     state: Arc<Backend>,
-    exe: &Path,
+    agents: &Agents,
     request: TranslateRequest,
     on_progress: impl Fn(TranslateProgress),
 ) -> Result<Vec<TranslateCue>, String> {
@@ -391,22 +439,25 @@ pub fn translate_with(
                 String::new()
             };
             on_progress(TranslateProgress {
-                label: format!("Agent 번역 중 · {first}–{last} / {total}{retry}"),
+                label: format!(
+                    "Agent 번역 중 · {first}–{last} / {total}{retry}{}",
+                    agents.note()
+                ),
                 progress,
                 translations: Vec::new(),
             });
         };
         let lines = match ask(
             &state,
-            exe,
-            &workspace.0,
+            agents,
+            &workspace,
             &prompt,
             &job.cancel,
             attempt,
             |answer| accept(answer, &chunk),
         ) {
             Ok(lines) => lines,
-            Err(Failure::Stop(error)) => return Err(error),
+            Err(Failure::Stop(error) | Failure::Unavailable(error)) => return Err(error),
             Err(Failure::Retry(error)) => {
                 return Err(format!(
                     "{first}–{last}번 자막을 {ATTEMPTS}번 시도했지만 번역하지 못했습니다: {error}"
@@ -417,7 +468,7 @@ pub fn translate_with(
             done.insert(line.id, line.text.clone());
         }
         on_progress(TranslateProgress {
-            label: format!("Agent 번역 중 · {} / {total}", done.len()),
+            label: format!("Agent 번역 중 · {} / {total}{}", done.len(), agents.note()),
             progress: Some(done.len() as f64 / total as f64),
             translations: lines,
         });

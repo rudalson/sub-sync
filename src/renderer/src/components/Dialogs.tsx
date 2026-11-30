@@ -118,7 +118,7 @@ function ImportVideoDialog({ oneShot = false }: { oneShot?: boolean }) {
             <p>
               영어 다듬기의 교정은 검토 없이 모두 적용하고, 문장으로 묶은 뒤에도 긴 문장은 Agent가 나눕니다.
               단계마다 실행 취소 한 번으로 되돌릴 수 있습니다. 자막 길이와 언어는 설정의 값을 쓰며,
-              Agent 단계는 Antigravity CLI(agy)의 요금제 쿼터를 사용합니다. 번역은 영상 옆 <code>.ko.srt</code>로 저장됩니다.
+              Agent 단계는 설정의 Agent CLI(agy, 한도 초과 시 Claude)의 요금제 쿼터를 사용합니다. 번역은 영상 옆 <code>.ko.srt</code>로 저장됩니다.
             </p>
           </div>
         </div>
@@ -364,7 +364,7 @@ function SentenceBoundaryDialog() {
           {split.before > 0 && <p>Agent가 긴 문장 {split.before}개를 {split.after}개로 나눴습니다. 미리보기에서 확인한 뒤 적용하세요.</p>}
           {longSpans.length > 0 && <p>
             음성 인식이 마침표를 빠뜨리면 여러 문장이 하나로 붙습니다. 이 문장들의 단어만 Agent에 보내 문장이 끝나는 곳을 찾고,
-            {' '}{AGENT_SPLIT_MAX_WORDS}단어가 넘는 문장은 뜻이 이어지는 절 단위로 나눕니다. 단어와 시간은 바뀌지 않으며 Antigravity CLI(agy)의 쿼터를 사용합니다.
+            {' '}{AGENT_SPLIT_MAX_WORDS}단어가 넘는 문장은 뜻이 이어지는 절 단위로 나눕니다. 단어와 시간은 바뀌지 않으며 설정의 Agent CLI 쿼터를 사용합니다.
           </p>}
           {split.error && <p role="alert">{split.error}</p>}
           {split.running
@@ -525,7 +525,7 @@ function AgentTranslateDialog() {
   return (
     <Dialog
       title="Agent 자막 번역"
-      description="Antigravity Agent가 영어 자막을 정중한 한국어 구어체 존댓말로 번역합니다."
+      description="Agent가 영어 자막을 정중한 한국어 구어체 존댓말로 번역합니다."
       onClose={() => { if (!busy) store.setDialog(null) }}
       footer={
         <button className="primary" disabled={busy || cues.length === 0} onClick={() => void store.startAgentTranslate()}>
@@ -551,10 +551,10 @@ function AgentTranslateDialog() {
           </div>
         )}
         <div className="callout">
-          <strong>설치된 Antigravity CLI(agy)와 요금제 쿼터를 사용합니다</strong>
+          <strong>설치된 Agent CLI(agy, 한도 초과 시 Claude Code)와 요금제 쿼터를 사용합니다</strong>
           <p>
             자막을 작은 묶음으로 나눠 번호와 영어 문장만 보내고, 같은 번호로 돌아온 번역만 받아 적용합니다. 시간 정보는 Agent에 보내지 않습니다.
-            Agent는 도구 권한 없이 빈 폴더에서 실행되며, 응답이 어긋나면 그 묶음만 다시 요청합니다. 단어 사전의 용어는 표기 그대로 씁니다.
+            Agent는 도구 권한 없이 빈 폴더에서 실행되며, 응답이 어긋나면 그 묶음만 다시 요청합니다. 단어 사전의 용어는 표기 그대로 씁니다. 어느 CLI를 쓸지는 설정의 Agent 탭에서 고릅니다.
           </p>
         </div>
       </div>

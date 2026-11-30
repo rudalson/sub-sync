@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, Captions, Scissors } from 'lucide-react'
-import type { SttOptions } from '../../../shared/types'
+import { BookOpen, Bot, Captions, Scissors } from 'lucide-react'
+import type { AgentChoice, SttOptions } from '../../../shared/types'
 import { useStore } from '../store'
 import { Modal } from './Modal'
 import { englishOnly, Field, LengthFields, MODELS } from './SettingsFields'
 
-type Tab = 'stt' | 'length' | 'dictionary'
+type Tab = 'stt' | 'length' | 'dictionary' | 'agent'
 
 const TABS = [
   { key: 'stt', label: '음성 인식', Icon: Captions },
   { key: 'length', label: '자막 길이', Icon: Scissors },
-  { key: 'dictionary', label: '단어 사전', Icon: BookOpen }
+  { key: 'dictionary', label: '단어 사전', Icon: BookOpen },
+  { key: 'agent', label: 'Agent', Icon: Bot }
 ] as const
 
 function formatDate(iso: string) {
@@ -120,6 +121,36 @@ function DictionaryPanel() {
   )
 }
 
+const AGENTS: { id: AgentChoice; label: string; note: string }[] = [
+  { id: 'auto', label: 'agy 우선, 한도 초과 시 Claude', note: 'agy의 쿼터가 바닥나거나 agy를 실행할 수 없으면 그 작업의 남은 부분을 Claude Code로 이어서 합니다.' },
+  { id: 'agy', label: 'agy만', note: 'Antigravity CLI(agy)만 씁니다. 쿼터가 바닥나면 바로 멈춥니다.' },
+  { id: 'claude', label: 'Claude만', note: 'Claude Code CLI(claude)만 씁니다.' }
+]
+
+function AgentPanel() {
+  const agent = useStore((state) => state.settings.agent ?? 'auto')
+  return (
+    <div className="settings-panel">
+      <p className="settings-intro">영어 다듬기, 긴 문장 나누기, Agent 번역에 쓸 CLI입니다. 각 CLI에 로그인된 요금제의 사용량을 씁니다.</p>
+      <fieldset className="model-choice">
+        <legend>Agent CLI</legend>
+        {AGENTS.map((option) => (
+          <label key={option.id} className={'model-option' + (agent === option.id ? ' on' : '')}>
+            <input type="radio" name="agent-cli" value={option.id} checked={agent === option.id} onChange={() => useStore.getState().updateSettings({ agent: option.id })} />
+            <span className="model-text">
+              <span className="model-name">{option.label}</span>
+              <span className="model-note">{option.note}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="note">
+        Claude는 도구와 MCP 서버, 사용자 설정 없이 Sonnet 모델로 실행되며 Claude Code 요금제 사용량을 씁니다. 바꾼 설정은 다음 Agent 작업부터 쓰입니다.
+      </p>
+    </div>
+  )
+}
+
 /** One place for the editor's settings: recognition, subtitle length and the word dictionary. */
 export function SettingsDialog() {
   const [tab, setTab] = useState<Tab>('stt')
@@ -132,7 +163,9 @@ export function SettingsDialog() {
     ? <button className="primary" disabled={!hasMedia} onClick={() => store.setDialog('stt')}>이 설정으로 자막 생성…</button>
     : tab === 'length'
       ? <button className="primary" disabled={!hasClips} onClick={() => void store.recut()}>현재 자막 다시 자르기</button>
-      : <button className="primary" disabled={!hasClips} onClick={store.applyDictionaryNow}>현재 자막에 적용</button>
+      : tab === 'dictionary'
+        ? <button className="primary" disabled={!hasClips} onClick={store.applyDictionaryNow}>현재 자막에 적용</button>
+        : null
 
   return (
     <Modal title="설정" className="modal-wide settings" onClose={close} footer={<><button onClick={close}>닫기</button>{action}</>}>
@@ -168,6 +201,7 @@ export function SettingsDialog() {
             <LengthFields />
           </div>}
           {tab === 'dictionary' && <DictionaryPanel />}
+          {tab === 'agent' && <AgentPanel />}
         </div>
       </div>
     </Modal>

@@ -4,7 +4,8 @@ export const DEFAULT_SETTINGS: Settings = {
   stt: { model: 'large-v3', language: 'en', device: 'auto' },
   segment: { maxChars: 84, maxDuration: 8, splitOnSentence: true, maxGap: 0.8 },
   style: { font: 'Malgun Gothic', weight: 700, sizePct: 5, marginPct: 6, box: true },
-  dictionary: ''
+  dictionary: '',
+  agent: 'auto'
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>

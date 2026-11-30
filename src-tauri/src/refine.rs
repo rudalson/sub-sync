@@ -6,6 +6,7 @@
 //! replacement. An edit whose words do not match what is at those numbers, that removes words,
 //! or that rewrites a long stretch is dropped, so the speech itself can never be rewritten.
 
+use crate::agent::Agents;
 use crate::backend::Backend;
 use crate::project::{clipped, VideoInfo};
 use crate::translate::{self, AgentJob, Failure, Workspace, ATTEMPTS};
@@ -263,16 +264,16 @@ pub fn refine(
     request: RefineRequest,
     on_progress: impl Fn(RefineProgress) + Sync,
 ) -> Result<RefineResult, String> {
-    let exe = translate::find_agy_executable(state);
+    let agents = Agents::find(state);
     let media = PathBuf::from(&request.media_path);
     state.require_media(&media)?;
     let video = video_context(&media, request.video_info.as_ref());
-    refine_with(state, &exe, &video, request, on_progress)
+    refine_with(state, &agents, &video, request, on_progress)
 }
 
 pub fn refine_with(
     state: &Backend,
-    exe: &Path,
+    agents: &Agents,
     video: &Value,
     request: RefineRequest,
     on_progress: impl Fn(RefineProgress) + Sync,
@@ -289,22 +290,22 @@ pub fn refine_with(
     let steps = windows.len() as f64 + 1.0;
 
     on_progress(RefineProgress {
-        label: "영어 다듬기 · 전체 내용 파악 중".into(),
+        label: format!("영어 다듬기 · 전체 내용 파악 중{}", agents.note()),
         progress: Some(0.0),
     });
     let workspace = Workspace::new(OVERVIEW_SCHEMA)?;
     let prompt = overview_prompt(video, &request.glossary, &words);
     let (summary, terms) = match translate::ask(
         state,
-        exe,
-        &workspace.0,
+        agents,
+        &workspace,
         &prompt,
         &job.cancel,
         |_| {},
         accept_overview,
     ) {
         Ok(overview) => overview,
-        Err(Failure::Stop(error)) => return Err(error),
+        Err(Failure::Stop(error) | Failure::Unavailable(error)) => return Err(error),
         Err(Failure::Retry(error)) => {
             return Err(format!(
                 "영상 내용 파악을 {ATTEMPTS}번 시도했지만 실패했습니다: {error}"
@@ -321,7 +322,11 @@ pub fn refine_with(
     let results: Mutex<Vec<Option<WindowResult>>> = Mutex::new(vec![None; windows.len()]);
     let report = |done: usize| {
         on_progress(RefineProgress {
-            label: format!("영어 다듬기 · 교정 중 {done}/{}", windows.len()),
+            label: format!(
+                "영어 다듬기 · 교정 중 {done}/{}{}",
+                windows.len(),
+                agents.note()
+            ),
             progress: Some((done as f64 + 1.0) / steps),
         })
     };
@@ -344,8 +349,8 @@ pub fn refine_with(
                 );
                 match translate::ask(
                     state,
-                    exe,
-                    &workspace.0,
+                    agents,
+                    &workspace,
                     &prompt,
                     &job.cancel,
                     |_| {},
@@ -354,7 +359,7 @@ pub fn refine_with(
                     Ok(result) => results.lock().unwrap()[index] = Some(result),
                     // This window stays as recognised; the others still count.
                     Err(Failure::Retry(_)) => {}
-                    Err(Failure::Stop(error)) => {
+                    Err(Failure::Stop(error) | Failure::Unavailable(error)) => {
                         stopped.lock().unwrap().get_or_insert(error);
                         job.cancel.store(true, Ordering::Relaxed);
                         break;

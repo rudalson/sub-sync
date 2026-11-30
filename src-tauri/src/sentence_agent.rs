@@ -1,17 +1,15 @@
-//! Splitting over-long sentences through the same Antigravity CLI the translation uses.
+//! Splitting over-long sentences through the same agent CLI the translation uses.
 //!
 //! Speech recognition sometimes leaves out every full stop for a minute, and pySBD then sees
 //! one sentence. The agent gets only those spans, as numbered words, and answers word numbers:
 //! it chooses where a piece ends but cannot change, drop or reorder a word.
 
+use crate::agent::Agents;
 use crate::backend::Backend;
 use crate::translate::{self, AgentJob, Failure, Workspace, ATTEMPTS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{HashMap, HashSet};
 
 /// Words sent in one agent call; a longer span still goes on its own.
 const BATCH_WORDS: usize = 600;
@@ -141,13 +139,12 @@ fn batches(spans: &[SplitSpan]) -> Vec<&[SplitSpan]> {
 }
 
 pub fn split(state: &Backend, request: SplitRequest) -> Result<Vec<SplitResult>, String> {
-    let exe = translate::find_agy_executable(state);
-    split_with(state, &exe, request)
+    split_with(state, &Agents::find(state), request)
 }
 
 pub fn split_with(
     state: &Backend,
-    exe: &Path,
+    agents: &Agents,
     request: SplitRequest,
 ) -> Result<Vec<SplitResult>, String> {
     if request.spans.is_empty() || request.spans.iter().any(|span| span.words.is_empty()) {
@@ -164,15 +161,15 @@ pub fn split_with(
         let prompt = build_prompt(batch, request.max_words);
         match translate::ask(
             state,
-            exe,
-            &workspace.0,
+            agents,
+            &workspace,
             &prompt,
             &job.cancel,
             |_| {},
             |answer| accept(answer, batch),
         ) {
             Ok(pieces) => results.extend(pieces),
-            Err(Failure::Stop(error)) => return Err(error),
+            Err(Failure::Stop(error) | Failure::Unavailable(error)) => return Err(error),
             Err(Failure::Retry(error)) => {
                 return Err(format!(
                     "긴 문장 나누기를 {ATTEMPTS}번 시도했지만 실패했습니다: {error}"

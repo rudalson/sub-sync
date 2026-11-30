@@ -110,7 +110,17 @@ Whisper는 학습 이후에 나온 용어를 비슷한 발음의 다른 단어�
 - 단어의 시간은 그대로 둡니다. 단어 수가 바뀌는 수정(`pi .dev` → `pi.dev`)만 원래 구간 안에서 글자 수 비율로 시간을 나눕니다.
 - 손으로 고친 자막이나 한국어로 번역한 자막은 글을 그대로 두고, 그 아래 영어 단어만 고칩니다.
 
-권장 순서는 **자막 생성 → 영어 다듬기 → 문장으로 묶기 → Agent 번역**입니다. Agent 번역, 문장 나누기, 영어 다듬기는 같은 agy 실행 칸을 쓰므로 동시에 실행되지 않습니다.
+권장 순서는 **자막 생성 → 영어 다듬기 → 문장으로 묶기 → Agent 번역**입니다. Agent 번역, 문장 나누기, 영어 다듬기는 같은 Agent 실행 칸을 쓰므로 동시에 실행되지 않습니다.
+
+### Agent CLI 고르기 (agy / Claude Code)
+
+설정의 **Agent** 탭에서 Agent 단계에 쓸 CLI를 고릅니다.
+
+- **agy 우선, 한도 초과 시 Claude** (기본값): agy가 쿼터 초과(`RESOURCE_EXHAUSTED`, 429)로 실패하거나 실행되지 않으면, 그 작업의 남은 부분을 Claude Code CLI(`claude`)로 이어서 합니다. 한 번 넘어가면 그 작업이 끝날 때까지 agy를 다시 부르지 않습니다.
+- **agy만**: 쿼터 초과 시 다시 시도하지 않고 바로 멈춥니다.
+- **Claude만**: 처음부터 Claude Code를 씁니다.
+
+Claude Code는 `-p` 출력 모드에서 도구·MCP 서버·사용자 설정 없이 Sonnet 모델로 실행되며, 로그인된 Claude 요금제 사용량을 씁니다. 실행 파일은 `SUB_SYNC_CLAUDE` 환경변수, `%USERPROFILE%\.local\bin\claude.exe`, `%APPDATA%\npm\claude.cmd`, `PATH` 순서로 찾습니다.
 
 ## 원문 문장으로 묶기
 

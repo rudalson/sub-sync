@@ -252,7 +252,8 @@ export const useStore = create<State>((set, get) => {
         projectSubtitles: [],
         projectDirty: !projectPath || !full || full.media.path !== media.path || (!full.waveform && peaks !== null),
         mediaSession: get().mediaSession + 1,
-        settings: full ? mergeSettings(full.settings) : get().settings,
+        // The agent choice belongs to this computer, not to the project being opened.
+        settings: full ? { ...mergeSettings(full.settings), agent: get().settings.agent } : get().settings,
         follow: playback.follow,
         dialog: null,
         dragHint: null,

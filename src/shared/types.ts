@@ -42,11 +42,16 @@ export interface SttOptions {
   device: 'auto' | 'cuda' | 'cpu'
 }
 
+/** Which CLI answers the agent steps: agy first and Claude when agy is out of quota, or only one of them. */
+export type AgentChoice = 'auto' | 'agy' | 'claude'
+
 export interface Settings {
   stt: SttOptions
   segment: SegmentOptions
   style: SubtitleStyle
   dictionary: string
+  /** Saved for the app, not per project; missing means 'auto'. */
+  agent?: AgentChoice
 }
 
 export interface MediaInfo {

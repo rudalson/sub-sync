@@ -1,4 +1,5 @@
 use crate::{
+    agent::{self, AgentChoice, Agents},
     backend::{self, Backend, PeakAccumulator},
     download, files, fonts,
     project::{self, SavedProject},
@@ -890,6 +891,10 @@ fn installed_fonts_include_malgun_gothic_with_its_korean_name() {
         .any(|w| w.weight == 700 && w.postscript == "MalgunGothicBold"));
     assert!(!catalog.files("Malgun Gothic").is_empty());
 }
+/// Agents that only ever run the given stand-in `agy`.
+fn only_agy(agy: PathBuf) -> Agents {
+    Agents::new(agy, PathBuf::from("no-claude"), AgentChoice::Agy)
+}
 fn cues(texts: &[&str]) -> Vec<translate::TranslateCue> {
     texts
         .iter()
@@ -955,6 +960,194 @@ fn agent_results_are_read_from_the_stream_result_event() {
         .unwrap_err()
         .contains("quota exceeded"));
     assert!(translate::structured_output("not json").is_err());
+}
+#[test]
+fn claude_results_are_read_from_the_stream_result_event() {
+    let ok = "{\"type\":\"system\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\",\"structured_output\":{\"translations\":[]}}\n";
+    assert_eq!(
+        agent::claude_output(ok).ok().unwrap(),
+        serde_json::json!({ "translations": [] })
+    );
+    let plain = "{\"type\":\"result\",\"is_error\":false,\"result\":\"```json\\n{\\\"spans\\\":[]}\\n```\"}";
+    assert_eq!(
+        agent::claude_output(plain).ok().unwrap(),
+        serde_json::json!({ "spans": [] })
+    );
+    let kind = |stdout: &str| match agent::claude_output(stdout) {
+        Ok(_) => "ok",
+        Err(translate::Failure::Retry(_)) => "retry",
+        Err(translate::Failure::Unavailable(_)) => "unavailable",
+        Err(translate::Failure::Stop(_)) => "stop",
+    };
+    // Out of quota or logged out: asking Claude again will not help.
+    assert_eq!(kind("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"api_error_status\":429,\"result\":\"Rate limited\"}"), "unavailable");
+    assert_eq!(kind("{\"type\":\"result\",\"is_error\":true,\"api_error_status\":null,\"result\":\"Claude AI usage limit reached|1700000000\"}"), "unavailable");
+    assert_eq!(kind("{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in · Please run /login\"}"), "unavailable");
+    assert_eq!(kind("{\"type\":\"result\",\"is_error\":true,\"api_error_status\":500,\"result\":\"Overloaded\"}"), "retry");
+    assert_eq!(kind("{\"event\":\"result\"}"), "retry");
+}
+#[test]
+fn agy_quota_errors_are_told_apart_from_bad_answers() {
+    let quota = "Agent 응답 실패: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h40m8s. (AGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): Individual quota reached.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429})";
+    assert!(agent::agy_out_of_quota(quota));
+    assert!(!agent::agy_out_of_quota(
+        "Agent가 번역 결과를 JSON으로 돌려주지 않았습니다."
+    ));
+    assert!(!agent::agy_out_of_quota(
+        "자막 2개의 번역이 빠졌습니다 (id 3, 4)."
+    ));
+}
+#[test]
+fn the_agent_choice_comes_from_the_saved_settings() {
+    let dir = TestDirectory::new();
+    assert_eq!(agent::saved_choice(&dir.0), AgentChoice::Auto);
+    fs::write(
+        dir.0.join("settings.json"),
+        r#"{"dictionary":"","agent":"claude"}"#,
+    )
+    .unwrap();
+    assert_eq!(agent::saved_choice(&dir.0), AgentChoice::Claude);
+    fs::write(dir.0.join("settings.json"), r#"{"agent":"gemini"}"#).unwrap();
+    assert_eq!(agent::saved_choice(&dir.0), AgentChoice::Auto);
+}
+/// A stand-in `agy` that is always out of quota, and a stand-in `claude` that translates.
+#[cfg(windows)]
+fn quota_agents(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    fs::write(
+        dir.join("fake_agy.py"),
+        r#"
+import json, os, sys
+log = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agy.jsonl")
+with open(log, "a", encoding="utf-8") as f:
+    f.write("{}\n")
+sys.stdin.readline()
+error = 'Individual quota reached. Resets in 1h39m30s. (AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429)","error_code":429})'
+print(json.dumps({"event": "result", "result": {"status": "ERROR", "error": error}}))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("fake_claude.py"),
+        r#"
+import json, os, sys
+args = sys.argv[1:]
+log = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude.jsonl")
+sys.stdin.reconfigure(encoding="utf-8")
+line = json.loads(sys.stdin.readline())
+data = json.loads(line["message"]["content"].split("입력:\n", 1)[1])
+schema = json.loads(args[args.index("--json-schema") + 1])
+with open(log, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"args": args, "type": line["type"], "schema": "translations" in schema["properties"], "ids": [c["id"] for c in data["cues"]]}) + "\n")
+out = sys.stdout
+out.reconfigure(encoding="utf-8")
+items = [{"id": c["id"], "ko": "클로드 " + c["en"]} for c in data["cues"]]
+out.write(json.dumps({"type": "system", "subtype": "init"}) + "\n")
+out.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "structured_output": {"translations": items}}, ensure_ascii=False) + "\n")
+"#,
+    )
+    .unwrap();
+    let agy = dir.join("agy.cmd");
+    fs::write(&agy, "@python \"%~dp0fake_agy.py\" %*\r\n").unwrap();
+    // A batch file like npm's `claude.cmd`: the schema's quotes and the empty `--tools` must survive it.
+    let claude = dir.join("claude.cmd");
+    fs::write(&claude, "@python \"%~dp0fake_claude.py\" %*\r\n").unwrap();
+    (agy, claude)
+}
+#[cfg(windows)]
+fn log_lines(path: PathBuf) -> Vec<serde_json::Value> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+#[cfg(windows)]
+#[test]
+fn agent_translation_moves_to_claude_once_agy_is_out_of_quota() {
+    let dir = TestDirectory::new();
+    let state = Arc::new(Backend::new(dir.0.join("data"), dir.0.clone()).unwrap());
+    let (agy, claude) = quota_agents(&dir.0);
+    let texts: Vec<String> = (1..=45).map(|i| format!("line {i}")).collect();
+    let request = translate::TranslateRequest {
+        cues: cues(&texts.iter().map(String::as_str).collect::<Vec<_>>()),
+        done: vec![],
+        glossary: vec![],
+    };
+    let events = Mutex::new(Vec::new());
+    let agents = Agents::new(agy, claude, AgentChoice::Auto);
+    let result = translate::translate_with(state.clone(), &agents, request, |event| {
+        events.lock().unwrap().push(event.label)
+    })
+    .unwrap();
+
+    assert_eq!(result.len(), 45);
+    assert_eq!(result[44].text, "클로드 line 45");
+    // agy is asked once, not three times, and never again for the second chunk.
+    assert_eq!(log_lines(dir.0.join("agy.jsonl")).len(), 1);
+    let calls = log_lines(dir.0.join("claude.jsonl"));
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["ids"][0], 1);
+    assert_eq!(calls[1]["ids"][0], 41);
+    for call in &calls {
+        assert_eq!(call["type"], "user");
+        assert_eq!(call["schema"], true);
+        let args: Vec<&str> = call["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        let tools = args.iter().position(|a| *a == "--tools").unwrap();
+        assert_eq!(args[tools + 1], "");
+        assert!(
+            args.contains(&"--strict-mcp-config") && args.contains(&"--no-session-persistence")
+        );
+        assert!(!args
+            .iter()
+            .any(|a| a.contains("dangerously") || a.contains("bypass")));
+    }
+    let events = events.into_inner().unwrap();
+    assert!(!events.iter().any(|label| label.contains("재시도")));
+    assert!(events.last().unwrap().contains("Claude"));
+    assert!(state.translate.lock().unwrap().is_none());
+}
+#[cfg(windows)]
+#[test]
+fn agent_translation_stops_at_once_when_agy_is_out_of_quota_and_claude_is_not_allowed() {
+    let dir = TestDirectory::new();
+    let state = Arc::new(Backend::new(dir.0.join("data"), dir.0.clone()).unwrap());
+    let (agy, claude) = quota_agents(&dir.0);
+    let request = translate::TranslateRequest {
+        cues: cues(&["one", "two"]),
+        done: vec![],
+        glossary: vec![],
+    };
+    let agents = Agents::new(agy, claude, AgentChoice::Agy);
+    let error = translate::translate_with(state, &agents, request, |_| {}).unwrap_err();
+
+    assert!(error.contains("quota"), "{error}");
+    assert!(!error.contains("3번"));
+    assert_eq!(log_lines(dir.0.join("agy.jsonl")).len(), 1);
+    assert!(log_lines(dir.0.join("claude.jsonl")).is_empty());
+}
+#[cfg(windows)]
+#[test]
+fn agent_translation_names_both_reasons_when_claude_cannot_answer_either() {
+    let dir = TestDirectory::new();
+    let state = Arc::new(Backend::new(dir.0.join("data"), dir.0.clone()).unwrap());
+    let (agy, _) = quota_agents(&dir.0);
+    let request = translate::TranslateRequest {
+        cues: cues(&["one"]),
+        done: vec![],
+        glossary: vec![],
+    };
+    let agents = Agents::new(agy, dir.0.join("missing-claude.exe"), AgentChoice::Auto);
+    let error = translate::translate_with(state, &agents, request, |_| {}).unwrap_err();
+
+    assert!(
+        error.contains("claude") && error.contains("quota"),
+        "{error}"
+    );
 }
 #[test]
 fn agent_prompt_carries_only_ids_and_text_as_json_data() {
@@ -1026,7 +1219,7 @@ fn agent_translation_drains_large_output_retries_and_resumes() {
         }],
         glossary: vec![],
     };
-    let result = translate::translate_with(state.clone(), &agent, request, |event| {
+    let result = translate::translate_with(state.clone(), &only_agy(agent), request, |event| {
         events.lock().unwrap().push(event)
     })
     .unwrap();
@@ -1168,7 +1361,7 @@ print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response":
         ],
         max_words: 25,
     };
-    let result = sentence_agent::split_with(&state, &agent, request).unwrap();
+    let result = sentence_agent::split_with(&state, &only_agy(agent.clone()), request).unwrap();
 
     assert_eq!(
         result,
@@ -1209,7 +1402,7 @@ print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response":
         spans: vec![],
         max_words: 25,
     };
-    assert!(sentence_agent::split_with(&state, &agent, empty).is_err());
+    assert!(sentence_agent::split_with(&state, &only_agy(agent), empty).is_err());
 }
 fn words_of(text: &str) -> Vec<String> {
     text.split(' ').map(String::from).collect()
@@ -1333,7 +1526,7 @@ print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response":
     };
     let result = refine::refine_with(
         &state,
-        &agent,
+        &only_agy(agent),
         &serde_json::json!({ "title": "Talk" }),
         request,
         |event| events.lock().unwrap().push(event.label),
@@ -1403,7 +1596,7 @@ fn real_agent_refines_a_project_transcript() {
     let started = std::time::Instant::now();
     let result = refine::refine_with(
         &state,
-        &translate::find_agy_executable(&state),
+        &Agents::find(&state),
         &video,
         refine::RefineRequest {
             media_path: String::new(),

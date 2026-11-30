@@ -57,6 +57,9 @@ pub struct Settings {
     pub segment: SegmentOptions,
     pub style: SubtitleStyle,
     pub dictionary: String,
+    /// Which CLI the agent steps use; settings from before the choice existed mean `Auto`.
+    #[serde(default)]
+    pub agent: crate::agent::AgentChoice,
 }
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
