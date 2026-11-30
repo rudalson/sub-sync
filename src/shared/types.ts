@@ -88,9 +88,11 @@ export interface ProjectFile {
   transcription?: TranscriptionRecord
 }
 
+export type TranscriptionEngine = 'faster-whisper' | 'rumble-2-flash'
+
 /** What produced the recognised words, written when 자막 생성 finishes. */
 export interface TranscriptionRecord {
-  engine: 'faster-whisper'
+  engine: TranscriptionEngine
   engineVersion?: string
   model: string
   /** 'cuda' or 'cpu': the device that actually ran, after any GPU fallback. */
@@ -140,7 +142,7 @@ export type SttEvent =
   | {
     type: 'done'; language: string; device: string
     // Details for the project's transcription record; an older worker leaves them out.
-    model?: string; computeType?: string; languageProbability?: number
+    engine?: TranscriptionEngine; model?: string; computeType?: string; languageProbability?: number | null
     audioDuration?: number; speechDuration?: number | null; vadFilter?: boolean; engineVersion?: string | null
   }
   | { type: 'error'; message: string }

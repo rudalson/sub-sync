@@ -69,6 +69,7 @@ def run(args, device, compute_type):
     # Recorded in the project, so a doubtful transcript can be traced to what produced it.
     emit(
         type="done",
+        engine="faster-whisper",
         language=info.language,
         device=device,
         model=args.model,
@@ -87,7 +88,10 @@ def _rounded(value):
 
 def is_gpu_failure(error):
     text = str(error).lower()
-    return any(key in text for key in ("cuda", "cublas", "cudnn", "out of memory", "mkl_malloc"))
+    return any(
+        key in text
+        for key in ("cuda", "cublas", "cudnn", "out of memory", "mkl_malloc", "device-side assert", "hip")
+    )
 
 
 def main():
@@ -101,6 +105,9 @@ def main():
 
     expose_cuda_dlls()
 
+    from rumble_transcribe import is_rumble_model, run_rumble
+
+    rumble = is_rumble_model(args.model)
     attempts = {
         "auto": [("cuda", "float16"), ("cpu", "int8")],
         "cuda": [("cuda", "float16")],
@@ -109,7 +116,10 @@ def main():
 
     for index, (device, compute_type) in enumerate(attempts):
         try:
-            run(args, device, compute_type)
+            if rumble:
+                run_rumble(args, device, emit)
+            else:
+                run(args, device, compute_type)
             return 0
         except Exception as error:  # noqa: BLE001 - reported to the UI as-is
             if index + 1 < len(attempts) and is_gpu_failure(error):

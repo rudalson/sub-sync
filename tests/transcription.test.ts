@@ -22,6 +22,23 @@ describe('transcription record', () => {
     expect(record).toMatchObject({ model: 'large-v3', language: 'auto', vadFilter: true })
     expect(record).not.toHaveProperty('computeType')
   })
+
+  it('records rumble-2-flash engine metadata and omits null languageProbability', () => {
+    const record = transcriptionRecord(
+      {
+        type: 'done', engine: 'rumble-2-flash', engineVersion: '5.24.1',
+        language: 'ko', device: 'cuda', model: 'rumble-2-flash', computeType: 'bfloat16',
+        languageProbability: null, audioDuration: 42.5, speechDuration: 38.1, vadFilter: true
+      },
+      { model: 'rumble-2-flash', language: 'auto', device: 'auto' },
+      new Date('2026-11-30T00:00:00Z'), new Date('2026-11-30T00:00:12Z')
+    )
+    expect(record).toEqual({
+      engine: 'rumble-2-flash', engineVersion: '5.24.1', model: 'rumble-2-flash', device: 'cuda', computeType: 'bfloat16',
+      language: 'auto', detectedLanguage: 'ko', vadFilter: true, audioDuration: 42.5, speechDuration: 38.1,
+      startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:00:12.000Z'
+    })
+  })
 })
 
 describe('unheard stretches', () => {

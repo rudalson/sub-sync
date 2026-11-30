@@ -81,9 +81,23 @@ fn whisper_models_count_as_downloaded_only_with_their_weights() {
         b"{}",
     )
     .unwrap();
+    // Rumble-2-Flash requires both the ASR weights and Qwen3-ForcedAligner weights.
+    fs::write(
+        snapshot("Reson8--Rumble-2-Flash").join("model.safetensors"),
+        b"weights",
+    )
+    .unwrap();
+    assert!(!backend::stt_model_downloaded(&dir.0, "rumble-2-flash"));
+    fs::write(
+        snapshot("Qwen--Qwen3-ForcedAligner-0.6B-hf").join("model.safetensors"),
+        b"weights",
+    )
+    .unwrap();
     for (model, downloaded) in [
         ("large-v3", true),
         ("large-v3-turbo", true),
+        ("rumble-2-flash", true),
+        ("Reson8/Rumble-2-Flash", true),
         ("small.en", false),
         ("base.en", false),
     ] {

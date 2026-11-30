@@ -2,5 +2,10 @@ faster-whisper>=1.1,<2
 av>=14,<16
 pysbd==0.3.4
 yt-dlp[default]>=2026.10.26
+torch>=2.7
+transformers>=5.21,<6
+accelerate>=1.0
+safetensors>=0.4
+soynlp>=0.0.493
 nvidia-cublas-cu12; sys_platform == "win32"
 nvidia-cudnn-cu12; sys_platform == "win32"

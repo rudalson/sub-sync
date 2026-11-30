@@ -102,7 +102,7 @@ function ImportVideoDialog({ oneShot = false }: { oneShot?: boolean }) {
           </div>
         </div>
         {error && <p id="import-video-error" className="import-error" role="alert">{error}</p>}
-        {oneShot && <Field label="Whisper 모델">
+        {oneShot && <Field label="음성 인식 모델">
           <select value={stt.model} onChange={(event) => store.updateSettings({ stt: { ...stt, model: event.target.value } })} disabled={busy}>
             {MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
           </select>
@@ -144,7 +144,7 @@ function SttDialog() {
     >
       <section className="settings-group">
         <h3>음성 인식</h3>
-        <Field label="Whisper 모델">
+        <Field label="음성 인식 모델">
           <select value={stt.model} onChange={(event) => change({ model: event.target.value })}>
             {MODELS.map((model) => (
               <option key={model.id} value={model.id}>

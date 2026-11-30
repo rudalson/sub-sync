@@ -584,20 +584,34 @@ pub fn huggingface_hub_cache() -> Option<PathBuf> {
                 .map(|home| home.join(".cache").join("huggingface").join("hub"))
         })
 }
-/// Whether faster-whisper already has `model` on disk, so choosing it starts without a download.
-pub fn stt_model_downloaded(cache: &Path, model: &str) -> bool {
-    // faster-whisper's own table: the turbo model comes from another publisher.
-    let repo = match model {
-        "large-v3-turbo" | "turbo" => "mobiuslabsgmbh--faster-whisper-large-v3-turbo".to_owned(),
-        _ => format!("Systran--faster-whisper-{model}"),
-    };
+fn has_hf_snapshot_file(cache: &Path, repo: &str, filename: &str) -> bool {
     fs::read_dir(cache.join(format!("models--{repo}")).join("snapshots"))
         .into_iter()
         .flatten()
         .flatten()
         .any(|snapshot| {
-            fs::metadata(snapshot.path().join("model.bin")).is_ok_and(|file| file.len() > 0)
+            fs::metadata(snapshot.path().join(filename)).is_ok_and(|file| file.len() > 0)
         })
+}
+
+/// Whether `model` (and any companion aligner) is already on disk, so choosing it starts without a download.
+pub fn stt_model_downloaded(cache: &Path, model: &str) -> bool {
+    if model.eq_ignore_ascii_case("rumble-2-flash")
+        || model.eq_ignore_ascii_case("Reson8/Rumble-2-Flash")
+    {
+        return has_hf_snapshot_file(cache, "Reson8--Rumble-2-Flash", "model.safetensors")
+            && has_hf_snapshot_file(
+                cache,
+                "Qwen--Qwen3-ForcedAligner-0.6B-hf",
+                "model.safetensors",
+            );
+    }
+    // faster-whisper's own table: the turbo model comes from another publisher.
+    let repo = match model {
+        "large-v3-turbo" | "turbo" => "mobiuslabsgmbh--faster-whisper-large-v3-turbo".to_owned(),
+        _ => format!("Systran--faster-whisper-{model}"),
+    };
+    has_hf_snapshot_file(cache, &repo, "model.bin")
 }
 pub fn start_stt(
     state: Shared,

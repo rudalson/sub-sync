@@ -7,7 +7,7 @@ export function transcriptionRecord(event: DoneEvent, options: SttOptions, start
   const optional = <K extends keyof TranscriptionRecord>(key: K, value: TranscriptionRecord[K] | null | undefined) =>
     value === null || value === undefined ? {} : { [key]: value }
   return {
-    engine: 'faster-whisper',
+    engine: event.engine ?? 'faster-whisper',
     ...optional('engineVersion', event.engineVersion),
     model: event.model ?? options.model,
     device: event.device,

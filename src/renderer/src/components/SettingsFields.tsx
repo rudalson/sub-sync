@@ -2,10 +2,11 @@ import type { ReactNode } from 'react'
 import type { SegmentOptions } from '../../../shared/types'
 import { useStore } from '../store'
 
-/** The Whisper models the editor offers, with what they cost to download the first time. */
+/** The speech recognition models the editor offers, with what they cost to download the first time. */
 export const MODELS = [
-  { id: 'large-v3', label: 'large-v3 (권장, 정확)', note: '가장 정확합니다. turbo보다 느립니다.', size: '약 3.1 GB' },
-  { id: 'large-v3-turbo', label: 'large-v3-turbo (빠름)', note: 'large-v3를 가볍게 줄여 훨씬 빠릅니다. 정확도는 조금 낮습니다.', size: '약 1.6 GB' },
+  { id: 'large-v3', label: 'large-v3 (Whisper · 정확)', note: 'Whisper 중 가장 정확합니다. turbo보다 느립니다.', size: '약 3.1 GB' },
+  { id: 'large-v3-turbo', label: 'large-v3-turbo (Whisper · 빠름)', note: 'large-v3를 가볍게 줄여 훨씬 빠릅니다. 정확도는 조금 낮습니다.', size: '약 1.6 GB' },
+  { id: 'rumble-2-flash', label: 'Rumble-2-Flash (Reson8 · 다국어)', note: 'Reson8 0.5B 모델과 Qwen3-ForcedAligner로 정밀 타임스탬프를 생성합니다.', size: '약 2.7 GB' },
   { id: 'medium.en', label: 'medium.en (영어 전용)', note: '영어만 인식합니다.', size: '약 1.5 GB' },
   { id: 'small.en', label: 'small.en (영어 전용)', note: '영어만 인식합니다. 가볍지만 덜 정확합니다.', size: '약 480 MB' },
   { id: 'base.en', label: 'base.en (영어 전용, 빠름)', note: '영어만 인식합니다. 가장 빠르고 가장 덜 정확합니다.', size: '약 150 MB' }

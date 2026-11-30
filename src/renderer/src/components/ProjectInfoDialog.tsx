@@ -134,7 +134,7 @@ export function ProjectInfoDialog() {
             ? <>
               <p className="note">
                 {peaks
-                  ? `소리가 이어지는데 인식된 단어가 없는 ${UNHEARD_MIN_SECONDS}초 이상 구간입니다. Whisper가 건너뛴 말소리일 수 있고, 음악이나 효과음만 있는 곳도 함께 나옵니다.`
+                  ? `소리가 이어지는데 인식된 단어가 없는 ${UNHEARD_MIN_SECONDS}초 이상 구간입니다. 음성 인식이 건너뛴 말소리일 수 있고, 음악이나 효과음만 있는 곳도 함께 나옵니다.`
                   : `인식된 단어가 없는 ${UNHEARD_MIN_SECONDS}초 이상 구간입니다. 파형이 없어 소리가 있는지는 확인하지 않았습니다.`}
                 {' '}시간을 누르면 그 위치로 이동합니다.
               </p>
