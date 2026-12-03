@@ -279,9 +279,6 @@ pub async fn load_project(
             return Ok(None);
         }
         let mut project = project::read(&path)?;
-        if project.size() != fs::metadata(&media_path).map_err(|e| e.to_string())?.len() {
-            return Err("자동 저장된 프로젝트와 영상 크기가 다릅니다.".into());
-        }
         project::adopt_legacy_info(&path, &mut project, Path::new(&media_path));
         Ok(Some(project))
     })
@@ -322,9 +319,6 @@ fn open_project_file(
         };
         path
     };
-    if fs::metadata(&media_path).map_err(|e| e.to_string())?.len() != project.size() {
-        return Err("저장된 프로젝트와 영상 크기가 다릅니다. 원본 영상을 선택해 주세요.".into());
-    }
     let media = backend::open_media(state, Some(app), &media_path)?;
     project.validate_media(&media)?;
     state.allow(&path)?;

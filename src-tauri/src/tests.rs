@@ -383,8 +383,14 @@ fn moved_project_prefers_relative_video_and_can_fall_back_to_original() {
         project::find_media(&moved_project, &saved),
         Some(moved.join("video.mp4"))
     );
+    // A higher-quality replacement with a different file size is still found when the file exists.
     fs::write(&original, b"different size").unwrap();
     fs::remove_file(moved.join("video.mp4")).unwrap();
+    assert_eq!(
+        project::find_media(&moved_project, &saved),
+        Some(original.clone())
+    );
+    fs::remove_file(&original).unwrap();
     assert!(project::find_media(&moved_project, &saved).is_none());
 }
 #[test]
@@ -395,6 +401,12 @@ fn linked_video_metadata_must_match() {
         url: "token".into(),
     };
     let saved = SavedProject::Current(Box::new(project));
+    assert!(saved.validate_media(&media).is_ok());
+    // Higher-quality replacement: size, resolution, and minor container duration drift (<= 0.5s) are allowed.
+    media.source.size += 1024;
+    media.source.width = 1920;
+    media.source.height = 1080;
+    media.source.duration += 0.3;
     assert!(saved.validate_media(&media).is_ok());
     media.source.duration += 1.0;
     assert!(saved.validate_media(&media).is_err());

@@ -231,11 +231,18 @@ export const useStore = create<State>((set, get) => {
 
   async function applyProject(media: MediaInfo, project: SavedProject | null, projectPath: string | null) {
     const full = project?.version === 2 ? project : null
-    if (full && (Math.abs(full.media.duration - media.duration) > 0.1 || full.media.width !== media.width || full.media.height !== media.height)) {
+    if (full && Math.abs(full.media.duration - media.duration) > 0.5) {
       throw new Error('저장된 프로젝트와 영상 정보가 다릅니다. 원본 영상을 확인해 주세요.')
     }
     const peaks = full?.waveform ? Uint8Array.from(full.waveform.peaks) : media.hasAudio ? await api.loadPeaks(media.path) : null
     const playback = full?.playback ?? { time: 0, rate: 1, follow: true }
+    const mediaChanged = !!full && (
+      full.media.path !== media.path ||
+      full.media.size !== media.size ||
+      full.media.width !== media.width ||
+      full.media.height !== media.height ||
+      Math.abs(full.media.duration - media.duration) > 0.001
+    )
     restoringProject = true
     try {
       restorePlayback(playback, media.duration)
@@ -250,7 +257,7 @@ export const useStore = create<State>((set, get) => {
         transcription: full?.transcription ?? null,
         projectPath,
         projectSubtitles: [],
-        projectDirty: !projectPath || !full || full.media.path !== media.path || (!full.waveform && peaks !== null),
+        projectDirty: !projectPath || !full || mediaChanged || (!full.waveform && peaks !== null),
         mediaSession: get().mediaSession + 1,
         // The agent choice belongs to this computer, not to the project being opened.
         settings: full ? { ...mergeSettings(full.settings), agent: get().settings.agent } : get().settings,

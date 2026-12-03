@@ -314,6 +314,28 @@ describe('project editing session', () => {
     expect(useStore.getState().clips[0]).toEqual(clip)
   })
 
+  it('opens a project when the video file was replaced with a higher-quality version and rejects mismatched durations', async () => {
+    const project = makeProject()
+    const upgraded = { ...media, size: media.size * 3, width: 3840, height: 2160, duration: media.duration + 0.2 }
+
+    api.pickProject.mockResolvedValue({ path: 'C:\\Projects\\편집.subsync', media: upgraded, project })
+    await useStore.getState().openProject()
+    expect(useStore.getState().media).toEqual(upgraded)
+    expect(useStore.getState().clips).toEqual(project.clips)
+    expect(useStore.getState().projectDirty).toBe(true)
+
+    api.openMedia.mockResolvedValue(upgraded)
+    api.loadProject.mockResolvedValue(project)
+    await useStore.getState().openMedia()
+    expect(useStore.getState().media).toEqual(upgraded)
+    expect(useStore.getState().clips).toEqual(project.clips)
+    expect(useStore.getState().projectDirty).toBe(true)
+
+    api.pickProject.mockResolvedValue({ path: 'C:\\Projects\\편집.subsync', media: { ...media, duration: media.duration + 1.5 }, project })
+    await useStore.getState().openProject()
+    expect(useStore.getState().message).toBe('프로젝트를 열 수 없습니다: 저장된 프로젝트와 영상 정보가 다릅니다. 원본 영상을 확인해 주세요.')
+  })
+
   it('restores a version 1 autosave and creates the missing waveform without rerunning STT', async () => {
     api.loadProject.mockResolvedValue({ version: 1, mediaSize: media.size, clips: makeProject().clips })
     await useStore.getState().openMedia()

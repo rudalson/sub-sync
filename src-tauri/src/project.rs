@@ -307,9 +307,7 @@ impl SavedProject {
         }
     }
     pub fn validate_media(&self, media: &MediaInfo) -> Result<(), String> {
-        if self.size() != media.source.size
-            || matches!(self, Self::Current(p) if
-            (p.media.duration - media.source.duration).abs() > 0.1 || p.media.width != media.source.width || p.media.height != media.source.height)
+        if matches!(self, Self::Current(p) if (p.media.duration - media.source.duration).abs() > 0.5)
         {
             return Err(
                 "저장된 프로젝트와 다른 영상입니다. 원본 영상을 다시 연결해 주세요.".into(),
@@ -504,6 +502,12 @@ pub fn find_media(path: &Path, project: &SavedProject) -> Option<PathBuf> {
         }
     }
     candidates
-        .into_iter()
+        .iter()
         .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == project.size()))
+        .cloned()
+        .or_else(|| {
+            candidates
+                .into_iter()
+                .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file()))
+        })
 }
