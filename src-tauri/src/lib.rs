@@ -12,6 +12,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 mod translate;
+mod ytdlp;
 
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -26,7 +27,9 @@ pub fn run() {
             let state =
                 backend::Backend::new(app.path().app_data_dir()?, app.path().resource_dir()?)
                     .map_err(std::io::Error::other)?;
-            app.manage(Arc::new(state));
+            let state = Arc::new(state);
+            download::refresh_in_background(state.clone());
+            app.manage(state);
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("media", |context, request, responder| {

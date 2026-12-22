@@ -57,7 +57,13 @@ AI 에이전트(Claude Code, Codex)로 작업할 때 쓰는 스킬은 저장소�
 
 다운로드 중에는 파일명에 영상 ID를 붙이고, 완료하면 `영상 제목.mp4`처럼 ID를 제거합니다. 제목 안의 대괄호는 보존하며, 같은 제목의 다른 영상이 있으면 `영상 제목 (2).mp4`처럼 번호를 붙입니다.
 
-다운로드에는 [yt-dlp](https://github.com/yt-dlp/yt-dlp)를 사용합니다. `SUB_SYNC_YT_DLP`, 앱 리소스의 `tools/yt-dlp.exe`, PATH의 `yt-dlp` 순서로 찾고, 없으면 기존 Python 환경의 `yt_dlp` 모듈을 실행합니다. 기존 환경에는 `npm run setup:backend`(설치형 앱은 `npm run setup:backend:installed`)로 의존성을 추가할 수 있습니다. YouTube 처리를 위해 기존 Node.js 런타임을 사용하며 [공식 EJS 안내](https://github.com/yt-dlp/yt-dlp/wiki/EJS)에 따라 `yt-dlp[default]`를 설치합니다.
+다운로드에는 [yt-dlp](https://github.com/yt-dlp/yt-dlp)를 사용합니다. `SUB_SYNC_YT_DLP`, 앱 리소스의 `tools/yt-dlp.exe`, 앱의 Python 환경(`backend/.venv`)의 `yt_dlp` 모듈, PATH의 `yt-dlp` 순서로 찾습니다. 앱의 Python 환경을 PATH보다 먼저 쓰는 것은 앱이 업데이트하는 yt-dlp가 실제로 실행되도록 하기 위해서입니다.
+
+YouTube 같은 사이트는 자주 바뀌어서 몇 주 지난 yt-dlp는 `HTTP Error 403` 등으로 실패하기 시작합니다. 그래서 앱이 자기 Python 환경의 yt-dlp를 pip(`pip install -U "yt-dlp[default]"`)로 직접 최신화합니다.
+- **주기적 확인**: 앱을 켤 때 백그라운드로, 그리고 영상 가져오기 직전에 마지막 확인이 24시간보다 오래됐으면 새 버전을 확인합니다. 마지막 확인 시각과 버전은 앱 데이터 폴더의 `components.json`에 남깁니다.
+- **실패 시 즉시 업데이트**: 다운로드가 `HTTP Error 403`, `older than 90 days`, `Sign in to confirm`, 서명(`nsig`) 추출 실패 등으로 실패하면 마지막 확인 시각과 상관없이 바로 업데이트하고, 버전이 바뀌었으면 한 번만 다시 시도합니다.
+- **안전장치**: 업데이트 중에는 다운로드를 시작하지 않습니다. 업데이트 뒤 yt-dlp가 실행되지 않으면 이전 버전으로 되돌리고, 오프라인 등으로 pip가 실패하면 설치된 버전으로 그대로 진행합니다.
+- `SUB_SYNC_YT_DLP`나 `SUB_SYNC_PYTHON`으로 지정한 환경, 앱 리소스의 실행 파일, PATH의 yt-dlp는 사용자가 관리하는 것으로 보고 업데이트하지 않습니다. 기존 환경에는 `npm run setup:backend`(설치형 앱은 `npm run setup:backend:installed`)로 의존성을 추가할 수 있습니다. YouTube 처리를 위해 기존 Node.js 런타임을 사용하며 [공식 EJS 안내](https://github.com/yt-dlp/yt-dlp/wiki/EJS)에 따라 `yt-dlp[default]`를 설치합니다.
 
 **영상 한번에**는 상단 첫 줄 **프로젝트 열기** 왼쪽의 강조된 버튼입니다. 영상 URL과 저장 폴더, Whisper 모델을 고르고 시작하면 **영상 가져오기 → 자막 생성 → 영어 다듬기 → 문장으로 묶기 → Agent 번역**을 멈추지 않고 이어서 진행합니다. 진행 창에서 단계마다 완료 표시, 결과 요약, 걸린 시간을 보여 주고, 진행 중인 단계는 취소할 수 있습니다.
 - 영어 다듬기의 교정은 검토 없이 모두 적용하며, 단어 사전에는 추가하지 않습니다.

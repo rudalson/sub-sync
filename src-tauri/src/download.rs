@@ -2,6 +2,7 @@ use crate::{
     backend::{self, Backend, ChildRegistration, Shared},
     files,
     project::VideoInfo,
+    ytdlp,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -11,7 +12,7 @@ use std::{
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Arc,
+    sync::{atomic::Ordering, Arc},
     thread,
 };
 
@@ -76,35 +77,79 @@ fn configure(command: &mut Command, state: &Backend, url: &str, target: &Path) {
         .stderr(Stdio::piped());
 }
 
-fn spawn(state: &Backend, url: &str, target: &Path) -> Result<Child, String> {
+/// How yt-dlp is started.
+pub(crate) enum Launcher {
+    /// A yt-dlp program; when it is not found, the Python environment's `yt_dlp` module.
+    Program(PathBuf),
+    /// The `yt_dlp` module of the app's own venv, which the app keeps up to date.
+    Managed(PathBuf),
+}
+
+/// `SUB_SYNC_YT_DLP`, the bundled program, the app's venv, then whatever `yt-dlp` is on PATH.
+/// The app's venv comes before PATH so the yt-dlp that runs is the one the app updates.
+fn launcher(state: &Backend) -> Launcher {
+    if let Some(path) = std::env::var_os("SUB_SYNC_YT_DLP") {
+        return Launcher::Program(path.into());
+    }
     let bundled = state.resource_dir.join("tools").join(if cfg!(windows) {
         "yt-dlp.exe"
     } else {
         "yt-dlp"
     });
-    let executable = std::env::var_os("SUB_SYNC_YT_DLP")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            if bundled.is_file() {
-                bundled
-            } else {
-                "yt-dlp".into()
-            }
-        });
-    let mut command = backend::command(executable);
-    configure(&mut command, state, url, target);
-    match command.spawn() {
-        Ok(child) => Ok(child),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let mut command = backend::command(backend::python(state)?);
-            command.args(["-m", "yt_dlp"]);
-            configure(&mut command, state, url, target);
-            command
-                .spawn()
-                .map_err(|e| format!("영상 다운로드 도구를 실행할 수 없습니다: {e}"))
-        }
-        Err(error) => Err(format!("영상 다운로드 도구를 실행할 수 없습니다: {error}")),
+    if bundled.is_file() {
+        return Launcher::Program(bundled);
     }
+    match backend::managed_python(state) {
+        Some(python) => Launcher::Managed(python),
+        None => Launcher::Program("yt-dlp".into()),
+    }
+}
+
+impl Launcher {
+    /// The Python whose yt-dlp the app may update, when updating is allowed.
+    fn updatable<'a>(&'a self, state: &Backend) -> Option<&'a Path> {
+        match self {
+            Launcher::Managed(python) if state.auto_update_tools.load(Ordering::Relaxed) => {
+                Some(python)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn spawn(state: &Backend, launcher: &Launcher, url: &str, target: &Path) -> Result<Child, String> {
+    let module = |python: &Path| {
+        let mut command = backend::command(python);
+        command.args(["-m", "yt_dlp"]);
+        configure(&mut command, state, url, target);
+        command
+            .spawn()
+            .map_err(|e| format!("영상 다운로드 도구를 실행할 수 없습니다: {e}"))
+    };
+    match launcher {
+        Launcher::Managed(python) => module(python),
+        Launcher::Program(executable) => {
+            let mut command = backend::command(executable);
+            configure(&mut command, state, url, target);
+            match command.spawn() {
+                Ok(child) => Ok(child),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    module(&backend::python(state)?)
+                }
+                Err(error) => Err(format!("영상 다운로드 도구를 실행할 수 없습니다: {error}")),
+            }
+        }
+    }
+}
+
+/// Checks for a newer yt-dlp in the background when the app starts, so the first download
+/// rarely has to wait for it.
+pub fn refresh_in_background(state: Shared) {
+    thread::spawn(move || {
+        if let Some(python) = launcher(&state).updatable(&state) {
+            ytdlp::update(&state, python, false, &|_| {});
+        }
+    });
 }
 
 #[derive(Default)]
@@ -226,8 +271,49 @@ pub(crate) fn finalize_filename(path: &Path, video_id: Option<&str>) -> io::Resu
     ))
 }
 
+/// Why a download failed: the message for the user and what yt-dlp printed.
+struct Failure {
+    message: String,
+    detail: String,
+}
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            detail: String::new(),
+        }
+    }
+}
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+type Progress = Arc<dyn Fn(ImportProgress) + Send + Sync>;
+
+fn announce(progress: &Progress) -> impl Fn(String) + '_ {
+    move |label| {
+        progress(ImportProgress {
+            label,
+            progress: None,
+        })
+    }
+}
+
 pub fn import_video(
     state: Shared,
+    url: &str,
+    target: &Path,
+    progress: impl Fn(ImportProgress) + Send + Sync + 'static,
+) -> Result<ImportedVideo, String> {
+    let launcher = launcher(&state);
+    import_with(state, launcher, url, target, progress)
+}
+
+pub(crate) fn import_with(
+    state: Shared,
+    launcher: Launcher,
     url: &str,
     target: &Path,
     progress: impl Fn(ImportProgress) + Send + Sync + 'static,
@@ -240,71 +326,133 @@ pub fn import_video(
         return Err("영상을 저장할 폴더를 선택해 주세요.".into());
     }
     let (id, cancel) = backend::begin(&state.download)?;
-    progress(ImportProgress {
-        label: "영상 URL 확인 중".into(),
-        progress: None,
-    });
+    let progress: Progress = Arc::new(progress);
     let result = (|| {
-        let mut child = spawn(&state, &url, &target)?;
-        let _registration = ChildRegistration::new(&state, child.id());
-        let tree = match ProcessTree::attach(&child) {
-            Ok(tree) => tree,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error);
+        let updatable = launcher.updatable(&state);
+        if let Some(python) = updatable {
+            if let Some(update) = ytdlp::update(&state, python, false, &announce(&progress)) {
+                if update.changed() {
+                    announce(&progress)(format!(
+                        "yt-dlp를 {}로 업데이트했습니다",
+                        update.after.as_deref().unwrap_or_default()
+                    ));
+                }
             }
+        }
+        let cancelled = || cancel.load(Ordering::Relaxed) || state.shutdown.load(Ordering::Relaxed);
+        if cancelled() {
+            return Err("작업을 취소했습니다.".to_owned());
+        }
+        progress(ImportProgress {
+            label: "영상 URL 확인 중".into(),
+            progress: None,
+        });
+        let failure = match download(&state, &launcher, &url, &target, &cancel, &progress) {
+            Ok(video) => return Ok(video),
+            Err(failure) => failure,
         };
-        let progress = Arc::new(progress);
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let updates = progress.clone();
-        let output = thread::spawn(move || read_output(stdout, |event| updates(event)));
-        let errors = thread::spawn(move || read_output(stderr, |event| progress(event)));
-        let status = backend::wait(&mut child, &cancel, &state.shutdown);
-        // Closing the job kills remaining FFmpeg/JS children before joining their output pipes.
-        drop(tree);
-        let output = output
-            .join()
-            .map_err(|_| "다운로드 결과를 읽을 수 없습니다.")?;
-        let errors = errors
-            .join()
-            .map_err(|_| "다운로드 오류를 읽을 수 없습니다.")?;
-        if !status?.success() {
-            let detail = errors
-                .errors
-                .into_iter()
-                .chain(output.errors)
-                .collect::<Vec<_>>()
-                .join("\n");
-            return Err(if detail.contains("No module named yt_dlp") {
-                "다운로드 도구가 없습니다. npm run setup:backend로 설치해 주세요.".into()
-            } else if detail.is_empty() {
-                "영상을 다운로드할 수 없습니다. URL을 확인해 주세요.".into()
-            } else {
-                format!("영상을 다운로드할 수 없습니다:\n{detail}")
-            });
+        let Some(python) =
+            updatable.filter(|_| !cancelled() && ytdlp::needs_newer(&failure.detail))
+        else {
+            return Err(failure.message);
+        };
+        // A newer yt-dlp usually fixes this: update now, whenever the last check was, and try once more.
+        let update = ytdlp::update(&state, python, true, &announce(&progress))
+            .expect("a forced update always runs");
+        if !update.changed() {
+            let note = match (&update.error, &update.after) {
+                (Some(error), _) => format!("yt-dlp를 업데이트하지 못했습니다: {error}"),
+                (None, Some(version)) => format!("yt-dlp는 이미 최신 버전({version})입니다."),
+                (None, None) => "yt-dlp를 실행할 수 없습니다.".into(),
+            };
+            return Err(format!("{}\n({note})", failure.message));
         }
-        let video_id = output.video_id.or(errors.video_id);
-        let path = output
-            .path
-            .or(errors.path)
-            .ok_or("다운로드된 영상이 없습니다. 영상 URL을 확인해 주세요.")?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
-        if path.parent() != Some(target.as_path()) || !path.is_file() {
-            return Err("다운로드된 영상의 저장 위치가 올바르지 않습니다.".into());
+        let (before, after) = (
+            update.before.as_deref().unwrap_or("없음"),
+            update.after.as_deref().unwrap_or_default(),
+        );
+        if cancelled() {
+            return Err("작업을 취소했습니다.".to_owned());
         }
-        let path = finalize_filename(&path, video_id.as_deref())
-            .map_err(|error| format!("다운로드한 영상의 파일명을 정리할 수 없습니다: {error}"))?;
-        state.allow(&path)?;
-        Ok(ImportedVideo {
-            path: path.to_string_lossy().into_owned(),
-            info: output.info.or(errors.info),
+        announce(&progress)(format!(
+            "yt-dlp를 {before}에서 {after}로 업데이트했습니다. 다시 다운로드하는 중"
+        ));
+        download(&state, &launcher, &url, &target, &cancel, &progress).map_err(|retry| {
+            format!(
+                "{}\n(yt-dlp를 {before}에서 {after}로 업데이트한 뒤 다시 시도했지만 실패했습니다.)",
+                retry.message
+            )
         })
     })();
     backend::finish(&state.download, id);
     result
+}
+
+fn download(
+    state: &Shared,
+    launcher: &Launcher,
+    url: &str,
+    target: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &Progress,
+) -> Result<ImportedVideo, Failure> {
+    let mut child = spawn(state, launcher, url, target)?;
+    let _registration = ChildRegistration::new(state, child.id());
+    let tree = match ProcessTree::attach(&child) {
+        Ok(tree) => tree,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
+    };
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (updates, errors_progress) = (progress.clone(), progress.clone());
+    let output = thread::spawn(move || read_output(stdout, |event| updates(event)));
+    let errors = thread::spawn(move || read_output(stderr, |event| errors_progress(event)));
+    let status = backend::wait(&mut child, cancel, &state.shutdown);
+    // Closing the job kills remaining FFmpeg/JS children before joining their output pipes.
+    drop(tree);
+    let output = output
+        .join()
+        .map_err(|_| "다운로드 결과를 읽을 수 없습니다.")?;
+    let errors = errors
+        .join()
+        .map_err(|_| "다운로드 오류를 읽을 수 없습니다.")?;
+    if !status?.success() {
+        let detail = errors
+            .errors
+            .into_iter()
+            .chain(output.errors)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let message = if detail.contains("No module named yt_dlp") {
+            "다운로드 도구가 없습니다. npm run setup:backend로 설치해 주세요.".into()
+        } else if detail.is_empty() {
+            "영상을 다운로드할 수 없습니다. URL을 확인해 주세요.".into()
+        } else {
+            format!("영상을 다운로드할 수 없습니다:\n{detail}")
+        };
+        return Err(Failure { message, detail });
+    }
+    let video_id = output.video_id.or(errors.video_id);
+    let path = output
+        .path
+        .or(errors.path)
+        .ok_or("다운로드된 영상이 없습니다. 영상 URL을 확인해 주세요.")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if path.parent() != Some(target) || !path.is_file() {
+        return Err("다운로드된 영상의 저장 위치가 올바르지 않습니다.".into());
+    }
+    let path = finalize_filename(&path, video_id.as_deref())
+        .map_err(|error| format!("다운로드한 영상의 파일명을 정리할 수 없습니다: {error}"))?;
+    state.allow(&path)?;
+    Ok(ImportedVideo {
+        path: path.to_string_lossy().into_owned(),
+        info: output.info.or(errors.info),
+    })
 }
 
 #[cfg(windows)]

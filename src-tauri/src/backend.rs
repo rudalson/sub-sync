@@ -35,6 +35,10 @@ pub struct Backend {
     pub export: Mutex<Option<Job>>,
     pub download: Mutex<Option<Job>>,
     pub translate: Mutex<Option<Job>>,
+    /// Held while pip updates the app's yt-dlp, so a download never starts mid-update.
+    pub ytdlp_update: Mutex<()>,
+    /// Whether the app may update its own yt-dlp; tests leave the developer's venv alone.
+    pub auto_update_tools: AtomicBool,
     pub shutdown: Arc<AtomicBool>,
     children: Mutex<HashSet<u32>>,
     /// Scanned once, on first use: reading every installed font takes a moment.
@@ -53,6 +57,8 @@ impl Backend {
             export: Mutex::new(None),
             download: Mutex::new(None),
             translate: Mutex::new(None),
+            ytdlp_update: Mutex::new(()),
+            auto_update_tools: AtomicBool::new(!cfg!(test)),
             shutdown: Arc::new(AtomicBool::new(false)),
             children: Mutex::new(HashSet::new()),
             fonts: std::sync::OnceLock::new(),
@@ -491,6 +497,14 @@ pub(crate) fn python(state: &Backend) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("SUB_SYNC_PYTHON") {
         return Ok(path.into());
     }
+    managed_python(state).ok_or_else(|| "Whisper Python 환경이 없습니다. npm run setup:backend를 실행하거나 SUB_SYNC_PYTHON으로 기존 Python 환경을 지정해 주세요.".into())
+}
+/// The venv `npm run setup:backend` made for this app, unless `SUB_SYNC_PYTHON` names another
+/// Python: only this one is the app's to change, such as updating its yt-dlp.
+pub(crate) fn managed_python(state: &Backend) -> Option<PathBuf> {
+    if std::env::var_os("SUB_SYNC_PYTHON").is_some() {
+        return None;
+    }
     let suffix = if cfg!(windows) {
         "Scripts/python.exe"
     } else {
@@ -500,7 +514,7 @@ pub(crate) fn python(state: &Backend) -> Result<PathBuf, String> {
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../backend/.venv")
         .join(suffix);
-    [dev, installed].into_iter().find(|p| p.is_file()).ok_or_else(|| "Whisper Python 환경이 없습니다. npm run setup:backend를 실행하거나 SUB_SYNC_PYTHON으로 기존 Python 환경을 지정해 주세요.".into())
+    [dev, installed].into_iter().find(|p| p.is_file())
 }
 pub fn sentence_boundaries(state: &Backend, words: Vec<String>) -> Result<Vec<usize>, String> {
     if words.is_empty() {

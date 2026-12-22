@@ -3,7 +3,7 @@ use crate::{
     backend::{self, Backend, PeakAccumulator},
     download, files, fonts,
     project::{self, SavedProject},
-    refine, sentence_agent, stream, translate,
+    refine, sentence_agent, stream, translate, ytdlp,
 };
 use std::sync::Arc;
 use std::{
@@ -1761,4 +1761,272 @@ fn real_windows_toast_sends_without_error() {
     )
     .unwrap();
     crate::notify::clear();
+}
+
+#[test]
+fn downloads_that_a_newer_ytdlp_usually_fixes_are_recognised() {
+    let screenshot = "WARNING: Your yt-dlp version (2026.08.19) is older than 90 days! It is strongly recommended to always use the latest version. ERROR: unable to download video data: HTTP Error 403: Forbidden";
+    assert!(ytdlp::needs_newer(screenshot));
+    assert!(ytdlp::needs_newer(
+        "ERROR: [youtube] abc: Sign in to confirm you're not a bot"
+    ));
+    assert!(!ytdlp::needs_newer("ERROR: [youtube] abc: Private video"));
+    assert!(!ytdlp::needs_newer(
+        "ERROR: Unsupported URL: https://example.com/"
+    ));
+}
+/// A stand-in Python: `-m yt_dlp --version` prints version.txt, and `-m pip install` logs its
+/// arguments and then upgrades, fails offline, breaks yt-dlp or installs a pinned version.
+#[cfg(windows)]
+fn fake_python(dir: &std::path::Path, version: Option<&str>, mode: &str) -> PathBuf {
+    fs::write(
+        dir.join("fake_python.py"),
+        r#"
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+def read(name, default=""):
+    path = os.path.join(here, name)
+    return open(path, encoding="utf-8").read().strip() if os.path.exists(path) else default
+def write(name, text):
+    open(os.path.join(here, name), "w", encoding="utf-8").write(text)
+args = sys.argv[1:]
+if args[:2] == ["-m", "yt_dlp"]:
+    version = read("version.txt")
+    if not version or version == "broken":
+        sys.exit(1)
+    print(version)
+    sys.exit(0)
+if args[:3] == ["-m", "pip", "install"]:
+    with open(os.path.join(here, "pip.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(args[3:]) + "\n")
+    pinned = [a.split("==", 1)[1] for a in args if "==" in a]
+    mode = read("mode.txt", "upgrade")
+    if pinned:
+        write("version.txt", pinned[0])
+    elif mode == "offline":
+        print("ERROR: Could not find a version that satisfies the requirement yt-dlp", file=sys.stderr)
+        sys.exit(1)
+    elif mode == "break":
+        write("version.txt", "broken")
+    else:
+        write("version.txt", "2026.12.20")
+    sys.exit(0)
+sys.exit(2)
+"#,
+    )
+    .unwrap();
+    if let Some(version) = version {
+        fs::write(dir.join("version.txt"), version).unwrap();
+    }
+    fs::write(dir.join("mode.txt"), mode).unwrap();
+    let python = dir.join("python.cmd");
+    fs::write(&python, "@python \"%~dp0fake_python.py\" %*\r\n").unwrap();
+    python
+}
+#[cfg(windows)]
+fn pip_calls(dir: &std::path::Path) -> Vec<Vec<String>> {
+    fs::read_to_string(dir.join("pip.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+#[cfg(windows)]
+#[test]
+fn ytdlp_is_checked_once_a_day_and_whenever_forced() {
+    let dir = TestDirectory::new();
+    let state = Backend::new(dir.0.join("data"), dir.0.clone()).unwrap();
+    let python = fake_python(&dir.0, Some("2026.08.19"), "upgrade");
+    let labels = Mutex::new(Vec::new());
+    let progress = |label: String| labels.lock().unwrap().push(label);
+
+    let update = ytdlp::update(&state, &python, false, &progress).unwrap();
+    assert_eq!(update.before.as_deref(), Some("2026.08.19"));
+    assert_eq!(update.after.as_deref(), Some("2026.12.20"));
+    assert!(update.changed() && update.error.is_none());
+    let record = ytdlp::record(&state.data_dir);
+    assert_eq!(record.version.as_deref(), Some("2026.12.20"));
+    assert!(record.checked_at > 0);
+    assert_eq!(labels.lock().unwrap()[0], "yt-dlp 업데이트 확인 중");
+
+    // Checked just now: the next download does not ask pip again...
+    assert!(ytdlp::update(&state, &python, false, &progress).is_none());
+    // ...unless a download failed in a way a newer yt-dlp fixes.
+    let forced = ytdlp::update(&state, &python, true, &progress).unwrap();
+    assert!(!forced.changed() && forced.error.is_none());
+
+    let calls = pip_calls(&dir.0);
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains(&"--upgrade".into()) && calls[0].contains(&"yt-dlp[default]".into()));
+    assert!(!calls[0].contains(&"--force-reinstall".into()));
+
+    // A day later the check is due again.
+    let stale = serde_json::json!({ "ytDlp": { "checkedAt": record.checked_at - ytdlp::CHECK_INTERVAL.as_secs() - 1, "version": "2026.12.20" } });
+    fs::write(state.data_dir.join("components.json"), stale.to_string()).unwrap();
+    assert!(ytdlp::update(&state, &python, false, &progress).is_some());
+}
+#[cfg(windows)]
+#[test]
+fn an_offline_ytdlp_check_keeps_the_installed_version_until_the_next_day() {
+    let dir = TestDirectory::new();
+    let state = Backend::new(dir.0.join("data"), dir.0.clone()).unwrap();
+    let python = fake_python(&dir.0, Some("2026.08.19"), "offline");
+
+    let update = ytdlp::update(&state, &python, false, &|_| {}).unwrap();
+    assert!(!update.changed());
+    assert_eq!(update.after.as_deref(), Some("2026.08.19"));
+    assert!(update.error.unwrap().contains("Could not find a version"));
+    // Downloads keep going with the old version instead of trying pip before each one.
+    assert!(ytdlp::update(&state, &python, false, &|_| {}).is_none());
+}
+#[cfg(windows)]
+#[test]
+fn a_ytdlp_update_that_does_not_start_is_rolled_back() {
+    let dir = TestDirectory::new();
+    let state = Backend::new(dir.0.join("data"), dir.0.clone()).unwrap();
+    let python = fake_python(&dir.0, Some("2026.08.19"), "break");
+    let labels = Mutex::new(Vec::new());
+
+    let update = ytdlp::update(&state, &python, true, &|label| {
+        labels.lock().unwrap().push(label)
+    })
+    .unwrap();
+    assert_eq!(update.after.as_deref(), Some("2026.08.19"));
+    assert!(!update.changed());
+    assert!(update.error.unwrap().contains("되돌렸습니다"));
+    let calls = pip_calls(&dir.0);
+    assert_eq!(calls.len(), 2);
+    assert!(calls[1].contains(&"yt-dlp[default]==2026.08.19".into()));
+    assert!(calls[1].contains(&"--force-reinstall".into()));
+    assert!(labels
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|l| l.contains("되돌리는 중")));
+    assert_eq!(
+        ytdlp::record(&state.data_dir).version.as_deref(),
+        Some("2026.08.19")
+    );
+}
+#[cfg(windows)]
+#[test]
+fn a_missing_ytdlp_is_installed_again_from_scratch() {
+    let dir = TestDirectory::new();
+    let state = Backend::new(dir.0.join("data"), dir.0.clone()).unwrap();
+    let python = fake_python(&dir.0, None, "upgrade");
+
+    let update = ytdlp::update(&state, &python, false, &|_| {}).unwrap();
+    assert_eq!(update.before, None);
+    assert_eq!(update.after.as_deref(), Some("2026.12.20"));
+    assert!(update.changed());
+    assert!(pip_calls(&dir.0)[0].contains(&"--force-reinstall".into()));
+}
+/// The stand-in Python also downloads: yt-dlp older than 2026.12 gets YouTube's 403, a newer one
+/// saves the video and prints the line the app reads.
+#[cfg(windows)]
+fn fake_downloading_python(dir: &std::path::Path, version: &str) -> PathBuf {
+    let python = fake_python(dir, Some(version), "upgrade");
+    let script = fs::read_to_string(dir.join("fake_python.py")).unwrap();
+    let download = r#"
+if args[:2] == ["-m", "yt_dlp"] and "--version" not in args:
+    with open(os.path.join(here, "downloads.txt"), "a", encoding="utf-8") as f:
+        f.write(read("version.txt") + "\n")
+    if read("version.txt") < "2026.12":
+        print("WARNING: Your yt-dlp version is older than 90 days!", file=sys.stderr)
+        print("ERROR: unable to download video data: HTTP Error 403: Forbidden", file=sys.stderr)
+        sys.exit(1)
+    home = args[args.index("--paths") + 1].split(":", 1)[1]
+    path = os.path.join(home, "video [abc].mp4")
+    open(path, "wb").write(b"video")
+    print("sub-sync:" + json.dumps({"type": "done", "path": path, "id": "abc"}))
+    sys.exit(0)
+"#;
+    fs::write(
+        dir.join("fake_python.py"),
+        script.replacen(
+            "args = sys.argv[1:]\n",
+            &format!("args = sys.argv[1:]\n{download}"),
+            1,
+        ),
+    )
+    .unwrap();
+    python
+}
+#[cfg(windows)]
+#[test]
+fn a_download_refused_by_the_site_updates_ytdlp_and_tries_once_more() {
+    let dir = TestDirectory::new();
+    let state = Arc::new(Backend::new(dir.0.join("data"), dir.0.clone()).unwrap());
+    state.auto_update_tools.store(true, Ordering::Relaxed);
+    let python = fake_downloading_python(&dir.0, "2026.08.19");
+    // Checked an hour ago, so only the failure makes the app look for a newer yt-dlp.
+    let recent = serde_json::json!({ "ytDlp": { "checkedAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 3600, "version": "2026.08.19" } });
+    fs::write(state.data_dir.join("components.json"), recent.to_string()).unwrap();
+    let target = dir.0.join("saved");
+    fs::create_dir(&target).unwrap();
+    let labels = Arc::new(Mutex::new(Vec::new()));
+    let capture = labels.clone();
+
+    let imported = download::import_with(
+        state.clone(),
+        download::Launcher::Managed(python),
+        "https://www.youtube.com/watch?v=abc",
+        &target,
+        move |event| capture.lock().unwrap().push(event.label),
+    )
+    .unwrap();
+
+    assert_eq!(
+        PathBuf::from(&imported.path).file_name().unwrap(),
+        "video.mp4"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.0.join("downloads.txt"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["2026.08.19", "2026.12.20"]
+    );
+    assert_eq!(pip_calls(&dir.0).len(), 1);
+    assert!(labels
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|l| l.contains("2026.08.19에서 2026.12.20로 업데이트했습니다")));
+    assert!(state.download.lock().unwrap().is_none());
+}
+#[cfg(windows)]
+#[test]
+fn a_download_still_refused_with_the_latest_ytdlp_says_so_without_retrying() {
+    let dir = TestDirectory::new();
+    let state = Arc::new(Backend::new(dir.0.join("data"), dir.0.clone()).unwrap());
+    state.auto_update_tools.store(true, Ordering::Relaxed);
+    let python = fake_downloading_python(&dir.0, "2026.08.19");
+    fs::write(dir.0.join("mode.txt"), "offline").unwrap();
+    let target = dir.0.join("saved");
+    fs::create_dir(&target).unwrap();
+
+    let error = download::import_with(
+        state.clone(),
+        download::Launcher::Managed(python),
+        "https://www.youtube.com/watch?v=abc",
+        &target,
+        |_| {},
+    )
+    .unwrap_err();
+
+    assert!(error.contains("HTTP Error 403"), "{error}");
+    assert!(
+        error.contains("yt-dlp를 업데이트하지 못했습니다"),
+        "{error}"
+    );
+    // One due check before the download, one forced after the 403; the download runs once.
+    assert_eq!(pip_calls(&dir.0).len(), 2);
+    assert_eq!(
+        fs::read_to_string(dir.0.join("downloads.txt"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["2026.08.19"]
+    );
 }
