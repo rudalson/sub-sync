@@ -27,7 +27,7 @@ export function Feedback() {
   return (
     <>
       {message && (
-        <div className="toast" role="status">
+        <div className="toast glass" role="status">
           <span>{message}</span>
           <button className="quiet icon-button" aria-label="알림 닫기" title="닫기" onClick={() => useStore.getState().setMessage(null)}>
             <X size={16} strokeWidth={2} aria-hidden="true" />

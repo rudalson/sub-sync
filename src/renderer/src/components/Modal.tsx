@@ -46,7 +46,7 @@ export function Modal({ title, description, children, footer, onClose, className
         backdropPress.current = false
       }}
     >
-      <div className="modal-content">
+      <div className="modal-content glass">
         <header className="dialog-header">
           <h2 id={titleId}>{title}</h2>
           {onClose && (

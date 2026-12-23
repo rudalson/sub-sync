@@ -35,7 +35,7 @@ export function Toolbar() {
 
   return (
     <header className="toolbar">
-      <div className="project-bar">
+      <div className="project-bar glass">
         <div className="project-identity">
           <div className="project-name" title={projectPath ?? media?.path}>{name}</div>
           {status && (
@@ -82,7 +82,7 @@ export function Toolbar() {
           </button>
         </div>
       </div>
-      <nav className="command-bar" aria-label="자막 작업 도구">
+      <nav className="command-bar glass" aria-label="자막 작업 도구">
         {/* All quiet: the next step's accent lives on the empty state's own button, said once. */}
         <div className="command-group">
           <button className="quiet" disabled={busy} onClick={() => useStore.getState().setDialog('import')}>

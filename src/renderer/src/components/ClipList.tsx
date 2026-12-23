@@ -35,7 +35,7 @@ export function ClipList() {
   }, [active, follow, virtualizer])
 
   return (
-    <section className="panel" aria-labelledby="subtitle-title">
+    <section className="panel glass" aria-labelledby="subtitle-title">
       <header className="pane-header panel-header">
         <div className="panel-title"><h2 id="subtitle-title">자막 편집</h2><span className="count" aria-label={'자막 ' + clips.length + '개'}>{clips.length.toLocaleString()}</span></div>
         <label className="check">

@@ -3,6 +3,7 @@ import { Dialogs } from './components/Dialogs'
 import { Workspace } from './components/Workspace'
 import { Toolbar } from './components/Toolbar'
 import { Feedback } from './components/Feedback'
+import { installMotion } from './motion'
 import { seekBy, togglePlay } from './player'
 import { useStore } from './store'
 
@@ -69,7 +70,9 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('mousedown', keepFocusOffClickedButtons)
+    const uninstallMotion = installMotion()
     return () => {
+      uninstallMotion()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('mousedown', keepFocusOffClickedButtons)
       unsubscribeClose()
@@ -78,9 +81,11 @@ export function App() {
 
   return (
     <div className="app">
+      {/* Slow warm light drifting behind the glass panels */}
+      <div className="ambient" aria-hidden="true"><span /><span /><span /></div>
       <Toolbar />
       <Workspace />
-      <footer className="status-bar" aria-label="단축키 안내">
+      <footer className="status-bar glass" aria-label="단축키 안내">
         <span><kbd>Space</kbd> 재생·일시정지</span>
         <span><kbd>←</kbd><kbd>→</kbd> 1초 이동</span>
         <span><kbd>Ctrl+S</kbd> 프로젝트 저장</span>
