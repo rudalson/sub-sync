@@ -51,7 +51,13 @@ fn configure(command: &mut Command, state: &Backend, url: &str, target: &Path) {
             "--no-colors", "--newline", "--quiet", "--progress", "--progress-delta", "0.2",
             "--socket-timeout", "20", "--retries", "3", "--fragment-retries", "3",
             "--no-simulate", "--js-runtimes", "node", "--format", "bv*+ba/b",
-            "--format-sort", "vcodec:h264,acodec:aac", "--merge-output-format", "mp4/mkv",
+            // Resolution and frame rate decide first, so the sharpest stream wins; codec only breaks
+            // ties (H.264/AAC where offered at the same size, SDR over HDR). With the codec first, a
+            // 360p stream that already carries AAC outranked every separate 1080p-4K video stream.
+            // The merge is always MP4: yt-dlp would pick MKV for VP9, which the editor cannot play
+            // and would copy into a proxy, while ffmpeg muxes VP9/AV1 with AAC/Opus into MP4 cleanly
+            // and the editor plays that file as it is (backend::open_media).
+            "--format-sort", "res,fps,hdr:sdr,vcodec:h264,acodec:aac", "--merge-output-format", "mp4",
             "--break-match-filters", "!is_live",
             "--output", "%(title).140s [%(id)s].%(ext)s",
             "--progress-template",
