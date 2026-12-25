@@ -1,6 +1,7 @@
 import { Bot, Captions, Combine, Download, FileUp, FileVideo2, FolderOpen, Info, Redo2, Settings, Undo2, Upload, WandSparkles, Zap } from 'lucide-react'
 import englishFlag from '../assets/flags/us.svg'
 import koreanFlag from '../assets/flags/kr.svg'
+import { usePlayback } from '../player'
 import { useStore } from '../store'
 import { SaveControl } from './SaveControl'
 
@@ -15,6 +16,7 @@ const subtitleLanguages: Record<string, { label: string; flag: string }> = {
 }
 
 export function Toolbar() {
+  const fullscreen = usePlayback((state) => state.fullscreen)
   const media = useStore((state) => state.media)
   const projectPath = useStore((state) => state.projectPath)
   const dirty = useStore((state) => state.projectDirty)
@@ -34,7 +36,7 @@ export function Toolbar() {
       : dirty ? '저장하지 않은 변경 사항이 있습니다' : '프로젝트 저장됨'
 
   return (
-    <header className="toolbar">
+    <header className="toolbar" inert={fullscreen}>
       <div className="project-bar glass">
         <div className="project-identity">
           <div className="project-name" title={projectPath ?? media?.path}>{name}</div>

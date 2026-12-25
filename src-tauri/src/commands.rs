@@ -566,6 +566,10 @@ pub async fn notify(
     worker(move || crate::notify::send(&app, &data_dir, &title, &body)).await
 }
 #[tauri::command]
+pub fn set_fullscreen(window: WebviewWindow, fullscreen: bool) -> Result<(), String> {
+    window.set_fullscreen(fullscreen).map_err(|e| e.to_string())
+}
+#[tauri::command]
 pub fn close_window(window: WebviewWindow, state: State<'_, Shared>) -> Result<(), String> {
     state.cancel_jobs();
     window.destroy().map_err(|e| e.to_string())

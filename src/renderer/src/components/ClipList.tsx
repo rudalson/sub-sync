@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { ClipCard } from './ClipCard'
 
 export function ClipList() {
+  const fullscreen = usePlayback((state) => state.fullscreen)
   const clips = useStore((state) => state.clips)
   const follow = useStore((state) => state.follow)
   const setFollow = useStore((state) => state.setFollow)
@@ -35,7 +36,7 @@ export function ClipList() {
   }, [active, follow, virtualizer])
 
   return (
-    <section className="panel glass" aria-labelledby="subtitle-title">
+    <section className="panel glass" aria-labelledby="subtitle-title" inert={fullscreen}>
       <header className="pane-header panel-header">
         <div className="panel-title"><h2 id="subtitle-title">자막 편집</h2><span className="count" aria-label={'자막 ' + clips.length + '개'}>{clips.length.toLocaleString()}</span></div>
         <label className="check">

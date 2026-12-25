@@ -66,6 +66,7 @@ export const api: Api = {
   listFonts: () => invoke('list_fonts'),
   notify: (title, body) => invoke('notify', { title, body }),
   onCloseRequested: (listener) => subscribe(closeListeners, listener),
+  setFullscreen: (fullscreen) => invoke('set_fullscreen', { fullscreen }),
   closeWindow: () => invoke('close_window')
 }
 

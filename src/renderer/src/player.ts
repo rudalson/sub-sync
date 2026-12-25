@@ -6,13 +6,15 @@ interface Playback {
   duration: number
   playing: boolean
   rate: number
+  fullscreen: boolean
 }
 
-export const usePlayback = create<Playback>(() => ({ time: 0, duration: 0, playing: false, rate: 1 }))
+export const usePlayback = create<Playback>(() => ({ time: 0, duration: 0, playing: false, rate: 1, fullscreen: false }))
 
 let video: HTMLVideoElement | null = null
 let frame = 0
 let pendingPlayback: { time: number; rate: number } | null = null
+let fullscreenRequest = 0
 
 function tick() {
   syncTime()
@@ -80,6 +82,55 @@ export function togglePlay() {
 export function setRate(rate: number) {
   if (video) video.playbackRate = rate
   usePlayback.setState({ rate })
+}
+
+export interface FullscreenKeyEvent {
+  key: string
+  code: string
+  ctrlKey: boolean
+  altKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+  repeat: boolean
+}
+
+export function isFullscreenToggleKey(event: FullscreenKeyEvent): boolean {
+  if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return false
+  const key = event.key.toLowerCase()
+  return key === 'f' || (event.code === 'KeyF' && (key === 'ㄹ' || key === 'process'))
+}
+
+export function fullscreenKeyAction(
+  event: FullscreenKeyEvent,
+  state: { fullscreen: boolean; hasMedia: boolean; typing: boolean; onControl: boolean }
+): boolean | null {
+  if (event.repeat) return null
+  if (state.fullscreen) {
+    if (event.key === 'Escape') return false
+    if (isFullscreenToggleKey(event)) return false
+    if (event.key === 'Enter' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !state.onControl) return false
+    return null
+  }
+  if (!state.hasMedia || state.typing) return null
+  return isFullscreenToggleKey(event) ? true : null
+}
+
+export async function setFullscreen(fullscreen: boolean): Promise<void> {
+  if (usePlayback.getState().fullscreen === fullscreen) return
+  const request = ++fullscreenRequest
+  usePlayback.setState({ fullscreen })
+  if (fullscreen && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur()
+  }
+  try {
+    await (typeof window !== 'undefined' ? window.api?.setFullscreen?.(fullscreen) : undefined)
+  } catch {
+    if (fullscreenRequest === request) usePlayback.setState({ fullscreen: !fullscreen })
+  }
+}
+
+export function toggleFullscreen(): Promise<void> {
+  return setFullscreen(!usePlayback.getState().fullscreen)
 }
 
 /** Index of the clip on screen at `time`, or -1 during a pause between clips. */

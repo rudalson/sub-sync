@@ -1,11 +1,13 @@
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { visibleCues } from '../../../shared/timing'
-import { attachVideo, clipIndexAt, formatClock, formatTimecode, seek, seekBy, setRate, togglePlay, usePlayback, videoLoaded } from '../player'
+import { attachVideo, clipIndexAt, formatClock, formatTimecode, seek, seekBy, setRate, toggleFullscreen, togglePlay, usePlayback, videoLoaded } from '../player'
 import { captionFont, useCaptionFace } from '../fonts'
 import { useStore } from '../store'
 import { FontPicker } from './FontPicker'
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
+const CONTROLS_HIDE_MS = 2500
 
 function useFittedSize(aspect: number) {
   const stage = useRef<HTMLDivElement>(null)
@@ -39,13 +41,22 @@ function Caption() {
   )
 }
 
-function Transport({ hasMedia }: { hasMedia: boolean }) {
+function Transport({
+  hasMedia,
+  onPointerEnter,
+  onPointerLeave
+}: {
+  hasMedia: boolean
+  onPointerEnter?: () => void
+  onPointerLeave?: () => void
+}) {
   const time = usePlayback((state) => state.time)
   const duration = usePlayback((state) => state.duration)
   const playing = usePlayback((state) => state.playing)
   const rate = usePlayback((state) => state.rate)
+  const fullscreen = usePlayback((state) => state.fullscreen)
   return (
-    <div className="transport">
+    <div className="transport" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
       <input
         className="seekbar"
         aria-label="영상 재생 위치"
@@ -66,11 +77,30 @@ function Transport({ hasMedia }: { hasMedia: boolean }) {
           <button className="quiet seek-button" disabled={!hasMedia} onClick={() => seekBy(1)} aria-label="1초 앞으로" title="1초 앞으로 (→)">+1초</button>
         </div>
         <div className="clock"><strong>{formatTimecode(time)}</strong><span>/ {formatTimecode(duration)}</span></div>
-        <label className="rate-label"><span>재생 속도</span>
-          <select aria-label="재생 속도" disabled={!hasMedia} value={rate} onChange={(event) => setRate(Number(event.target.value))}>
-            {RATES.map((value) => <option key={value} value={value}>{value}×</option>)}
-          </select>
-        </label>
+        <div className="transport-end">
+          <label className="rate-label"><span>재생 속도</span>
+            <select
+              aria-label="재생 속도"
+              disabled={!hasMedia}
+              value={rate}
+              onChange={(event) => {
+                setRate(Number(event.target.value))
+                if (fullscreen) event.currentTarget.blur()
+              }}
+            >
+              {RATES.map((value) => <option key={value} value={value}>{value}×</option>)}
+            </select>
+          </label>
+          <button
+            className="quiet icon-button fullscreen-button"
+            disabled={!hasMedia}
+            onClick={() => void toggleFullscreen()}
+            aria-label={fullscreen ? '전체화면 종료' : '전체화면'}
+            title={fullscreen ? '전체화면 종료 (Esc · F · Enter)' : '전체화면 (F)'}
+          >
+            {fullscreen ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -130,10 +160,54 @@ export function Player() {
   const media = useStore((state) => state.media)
   const mediaSession = useStore((state) => state.mediaSession)
   const openMedia = useStore((state) => state.openMedia)
+  const fullscreen = usePlayback((state) => state.fullscreen)
+  const playing = usePlayback((state) => state.playing)
   const { stage, size } = useFittedSize(media ? media.width / media.height : 16 / 9)
+  const [controlsVisible, setControlsVisible] = useState(true)
+  const hoveringTransport = useRef(false)
+  const hideTimer = useRef<number | null>(null)
+
+  const clearHideTimer = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current)
+      hideTimer.current = null
+    }
+  }
+  const scheduleHide = () => {
+    clearHideTimer()
+    if (fullscreen && playing && !hoveringTransport.current) {
+      hideTimer.current = window.setTimeout(() => {
+        hideTimer.current = null
+        if (!hoveringTransport.current) setControlsVisible(false)
+      }, CONTROLS_HIDE_MS)
+    }
+  }
+  const showControls = () => {
+    setControlsVisible(true)
+    scheduleHide()
+  }
+
+  useEffect(() => {
+    setControlsVisible(true)
+    scheduleHide()
+    return clearHideTimer
+  }, [fullscreen, playing])
+
+  const hideControls = fullscreen && playing && !controlsVisible
+  const playerClass = [
+    'player glass',
+    fullscreen ? 'fullscreen' : '',
+    hideControls ? 'controls-hidden' : ''
+  ].filter(Boolean).join(' ')
 
   return (
-    <section className="player glass" id="video-pane" aria-labelledby="video-title">
+    <section
+      className={playerClass}
+      id="video-pane"
+      aria-labelledby="video-title"
+      onPointerMove={fullscreen ? showControls : undefined}
+      onPointerDown={fullscreen ? showControls : undefined}
+    >
       <header className="pane-header video-header">
         <h1 id="video-title">영상 미리보기</h1>
         {media && (
@@ -173,7 +247,18 @@ export function Player() {
           </div>
         )}
       </div>
-      <Transport hasMedia={media !== null} />
+      <Transport
+        hasMedia={media !== null}
+        onPointerEnter={() => {
+          hoveringTransport.current = true
+          clearHideTimer()
+          setControlsVisible(true)
+        }}
+        onPointerLeave={() => {
+          hoveringTransport.current = false
+          showControls()
+        }}
+      />
     </section>
   )
 }

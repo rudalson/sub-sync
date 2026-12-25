@@ -4,7 +4,7 @@ import { Workspace } from './components/Workspace'
 import { Toolbar } from './components/Toolbar'
 import { Feedback } from './components/Feedback'
 import { installMotion } from './motion'
-import { seekBy, togglePlay } from './player'
+import { fullscreenKeyAction, seekBy, setFullscreen, togglePlay, usePlayback } from './player'
 import { useStore } from './store'
 
 function isTyping(target: EventTarget | null): boolean {
@@ -24,6 +24,16 @@ function keepFocusOffClickedButtons(event: MouseEvent) {
 }
 
 export function App() {
+  const fullscreen = usePlayback((state) => state.fullscreen)
+  const media = useStore((state) => state.media)
+  const dialog = useStore((state) => state.dialog)
+  const job = useStore((state) => state.job)
+  const pipeline = useStore((state) => state.pipeline)
+
+  useEffect(() => {
+    if (fullscreen && (!media || dialog || job || pipeline)) void setFullscreen(false)
+  }, [fullscreen, media, dialog, job, pipeline])
+
   useEffect(() => {
     void useStore.getState().init()
     let closing = false
@@ -44,15 +54,25 @@ export function App() {
       }
       if (event.ctrlKey && key === 'o') {
         event.preventDefault()
+        if (usePlayback.getState().fullscreen) void setFullscreen(false)
         void store.openProject()
         return
       }
-      if (isTyping(event.target)) return
-      if (event.ctrlKey && key === 'z') {
+      const isFullscreen = usePlayback.getState().fullscreen
+      const typing = isTyping(event.target)
+      const onControl = event.target instanceof Element && event.target.closest('button, a, summary, select, [role="button"]') !== null
+      const nextFullscreen = fullscreenKeyAction(event, { fullscreen: isFullscreen, hasMedia: store.media !== null, typing, onControl })
+      if (nextFullscreen !== null) {
+        event.preventDefault()
+        void setFullscreen(nextFullscreen)
+        return
+      }
+      if (typing) return
+      if (!isFullscreen && event.ctrlKey && key === 'z') {
         event.preventDefault()
         if (event.shiftKey) store.redo()
         else store.undo()
-      } else if (event.ctrlKey && key === 'y') {
+      } else if (!isFullscreen && event.ctrlKey && key === 'y') {
         event.preventDefault()
         store.redo()
       } else if (event.target instanceof Element && event.target.closest('button, a, summary, [role="button"]')) {
@@ -85,9 +105,10 @@ export function App() {
       <div className="ambient" aria-hidden="true"><span /><span /><span /></div>
       <Toolbar />
       <Workspace />
-      <footer className="status-bar glass" aria-label="단축키 안내">
+      <footer className="status-bar glass" aria-label="단축키 안내" inert={fullscreen}>
         <span><kbd>Space</kbd> 재생·일시정지</span>
         <span><kbd>←</kbd><kbd>→</kbd> 1초 이동</span>
+        <span><kbd>F</kbd> 전체화면</span>
         <span><kbd>Ctrl+S</kbd> 프로젝트 저장</span>
         <span className="status-tip">경계 조절 <kbd>←</kbd><kbd>→</kbd> 0.01초 · <kbd>Shift</kbd> 0.1초</span>
       </footer>

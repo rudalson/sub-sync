@@ -3,6 +3,7 @@ import {
   clampVideoRatio, DEFAULT_VIDEO_RATIO, DIVIDER_WIDTH, loadVideoRatio,
   saveVideoRatio, videoRatioAt, workspaceLimits
 } from '../layout'
+import { usePlayback } from '../player'
 import { ClipList } from './ClipList'
 import { Player } from './Player'
 
@@ -13,6 +14,7 @@ interface Drag {
 }
 
 export function Workspace() {
+  const fullscreen = usePlayback((state) => state.fullscreen)
   const workspace = useRef<HTMLElement>(null)
   const drag = useRef<Drag | null>(null)
   const [preferredRatio, setPreferredRatio] = useState(loadVideoRatio)
@@ -115,6 +117,7 @@ export function Workspace() {
         aria-valuenow={Number((ratio * 100).toFixed(1))}
         aria-valuetext={'영상 ' + Math.round(ratio * 100) + '%, 자막 ' + Math.round((1 - ratio) * 100) + '%'}
         tabIndex={0}
+        inert={fullscreen}
         title="드래그로 너비 조절 · ← → 이동 · 더블클릭 또는 Enter로 기본 비율 복원"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

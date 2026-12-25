@@ -86,6 +86,7 @@ pub fn run() {
             commands::start_agent_refine,
             commands::cancel_agent_refine,
             commands::notify,
+            commands::set_fullscreen,
             commands::close_window
         ])
         .build(tauri::generate_context!())

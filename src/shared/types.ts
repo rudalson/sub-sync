@@ -280,6 +280,7 @@ export interface Api {
   saveProject(project: ProjectFile, path: string | null, defaultPath: string): Promise<string | null>
   autosaveProject(mediaPath: string, project: ProjectFile): Promise<void>
   onCloseRequested(listener: () => void): () => void
+  setFullscreen(fullscreen: boolean): Promise<void>
   closeWindow(): Promise<void>
   loadSettings(): Promise<Partial<Settings>>
   saveSettings(settings: Settings): Promise<void>
