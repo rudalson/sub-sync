@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { visibleCues } from '../../../shared/timing'
+import { estimateClipHeight, shouldAdjustClipScroll, shouldFollowClipScroll } from '../layout'
 import { clipIndexAt, usePlayback } from '../player'
 import { useStore } from '../store'
 import { ClipCard } from './ClipCard'
@@ -21,19 +22,50 @@ export function ClipList() {
     const clip = subtitles.visible[clipIndexAt(subtitles.visible, state.time)]
     return clip ? subtitles.indices.get(clip.id) ?? -1 : -1
   })
+  const activeId = active >= 0 ? clips[active]?.id ?? null : null
+  const activeIndex = useRef(active)
+  activeIndex.current = active
   const scroller = useRef<HTMLDivElement>(null)
+  const lastWidth = useRef(0)
+  const getItemKey = useCallback((index: number) => clips[index].id, [clips])
+  const estimateSize = useCallback(
+    (index: number) => estimateClipHeight(clips[index], scroller.current?.clientWidth),
+    [clips]
+  )
 
   const virtualizer = useVirtualizer({
     count: clips.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => 180,
+    estimateSize,
     overscan: 6,
-    getItemKey: (index) => clips[index].id
+    getItemKey
   })
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    shouldAdjustClipScroll(item, instance.scrollOffset ?? 0, instance.scrollDirection)
 
   useEffect(() => {
-    if (follow && active >= 0) virtualizer.scrollToIndex(active, { align: 'auto' })
-  }, [active, follow, virtualizer])
+    if (fullscreen) return
+    const element = scroller.current
+    if (!element) return
+    const syncWidth = () => {
+      const width = Math.round(element.clientWidth)
+      if (width <= 0) return
+      if (lastWidth.current !== 0 && lastWidth.current !== width) {
+        virtualizer.measure()
+      }
+      lastWidth.current = width
+    }
+    syncWidth()
+    const observer = new ResizeObserver(syncWidth)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [fullscreen, virtualizer])
+
+  useEffect(() => {
+    if (shouldFollowClipScroll(follow, activeId, fullscreen) && activeIndex.current >= 0) {
+      virtualizer.scrollToIndex(activeIndex.current, { align: 'auto' })
+    }
+  }, [activeId, follow, fullscreen, virtualizer])
 
   return (
     <section className="panel glass" aria-labelledby="subtitle-title" inert={fullscreen}>
@@ -45,7 +77,12 @@ export function ClipList() {
         </label>
       </header>
       {clips.length > 0 && <p className="panel-help">단어를 눌러 이동 · 경계를 드래그해 시간 조절</p>}
-      <div className="clip-scroll" ref={scroller}>
+      <div
+        className="clip-scroll"
+        ref={scroller}
+        onWheel={() => virtualizer.cancelScroll()}
+        onPointerDown={() => virtualizer.cancelScroll()}
+      >
         {clips.length === 0 ? (
           <div className="panel-empty">
             <h3>{hasMedia ? '이제 자막을 만들어보세요' : '자막이 여기에 모입니다'}</h3>

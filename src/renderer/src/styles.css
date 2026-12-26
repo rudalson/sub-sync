@@ -170,6 +170,9 @@ kbd {
 .secondary-tools .save-menu summary:hover { background: var(--ink-2); }
 
 .workspace { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.workspace > .player { grid-column: 1; grid-row: 1; }
+.workspace > .workspace-divider { grid-column: 2; grid-row: 1; }
+.workspace > .panel { grid-column: 3; grid-row: 1; }
 .workspace.resizing { cursor: col-resize; user-select: none; }
 /* The gap between the two slabs is the handle: a short grip that stretches and glows when touched */
 .workspace-divider { position: relative; min-width: 0; min-height: 0; background: transparent; cursor: col-resize; touch-action: none; user-select: none; }
@@ -249,7 +252,7 @@ kbd {
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .panel-header .check { font-size: 13px; color: var(--text); white-space: nowrap; }
 .panel-help { flex-shrink: 0; padding: 8px 20px 4px; font-size: 12px; color: var(--text-faint); }
-.clip-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 8px; scrollbar-width: thin; scrollbar-color: var(--ink-4) transparent; }
+.clip-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 4px 16px 8px; scrollbar-width: thin; scrollbar-color: var(--ink-4) transparent; }
 .clip-space { position: relative; }
 .clip-row { position: absolute; inset-inline: 0; top: 0; padding-bottom: 8px; }
 /* A card is a surface with a hairline ring; the playing one steps up a surface and takes the accent's tint */
