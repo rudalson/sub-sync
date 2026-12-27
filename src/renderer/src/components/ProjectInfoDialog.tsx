@@ -1,6 +1,8 @@
+import { AlertTriangle, Circle, CircleCheck, CircleMinus, CircleX, LoaderCircle } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { UNHEARD_MIN_SECONDS, unheardStretches } from '../../../shared/transcription'
 import { PEAKS_PER_SECOND, type TranscriptionRecord } from '../../../shared/types'
+import { resolveWorkflow, workflowSummary, type ResolvedWorkflowStatus, type ResolvedWorkflowStep } from '../../../shared/workflow'
 import { formatClock, seek } from '../player'
 import { useStore } from '../store'
 import { Modal } from './Modal'
@@ -59,6 +61,37 @@ function transcriptionRows(record: TranscriptionRecord): Array<[string, ReactNod
   ]
 }
 
+const WORKFLOW_STATUS_LABELS: Record<ResolvedWorkflowStatus, string> = {
+  pending: '미실행',
+  running: '진행 중',
+  interrupted: '진행 중 중단됨',
+  done: '완료',
+  failed: '실패',
+  cancelled: '취소됨',
+  skipped: '건너뜀'
+}
+
+function WorkflowIcon({ status }: { status: ResolvedWorkflowStatus }) {
+  const props = { size: 18, strokeWidth: 2, 'aria-hidden': true } as const
+  if (status === 'done') return <CircleCheck {...props} />
+  if (status === 'running') return <LoaderCircle {...props} className="spin" />
+  if (status === 'interrupted') return <AlertTriangle {...props} />
+  if (status === 'failed') return <CircleX {...props} />
+  if (status === 'cancelled' || status === 'skipped') return <CircleMinus {...props} />
+  return <Circle {...props} />
+}
+
+function workflowTimeText(step: ResolvedWorkflowStep): string | null {
+  const started = step.startedAt ? new Date(step.startedAt).getTime() : Number.NaN
+  const finished = step.finishedAt ? new Date(step.finishedAt).getTime() : Number.NaN
+  if (Number.isFinite(started) && Number.isFinite(finished) && finished >= started) {
+    return `${formatDate(step.finishedAt!)} · ${formatClock((finished - started) / 1000)}`
+  }
+  if (step.finishedAt) return formatDate(step.finishedAt)
+  if (step.startedAt) return `${formatDate(step.startedAt)} 시작`
+  return null
+}
+
 /** What the project is and how its words were recognised, with the stretches recognition may have missed. */
 export function ProjectInfoDialog() {
   const media = useStore((state) => state.media)
@@ -69,11 +102,22 @@ export function ProjectInfoDialog() {
   const model = useStore((state) => state.settings.stt.model)
   const transcription = useStore((state) => state.transcription)
   const videoInfo = useStore((state) => state.videoInfo)
+  const workflow = useStore((state) => state.workflow)
+  const busy = useStore((state) => state.job !== null || state.pipeline !== null)
   const words = useMemo(() => clips.flatMap((clip) => clip.words), [clips])
   const unheard = useMemo(
     () => (media && words.length > 0 ? unheardStretches(words, media.duration, peaks, PEAKS_PER_SECOND) : []),
     [media, words, peaks]
   )
+  const workflowSteps = useMemo(
+    () => resolveWorkflow({ workflow, clips, transcription, videoInfo, activeRun: busy }),
+    [workflow, clips, transcription, videoInfo, busy]
+  )
+  const visibleWorkflowSteps = useMemo(
+    () => workflowSteps.filter((step) => step.key !== 'import' || step.status !== 'pending'),
+    [workflowSteps]
+  )
+  const summary = useMemo(() => workflowSummary(workflowSteps), [workflowSteps])
   if (!media) return null
 
   const close = () => useStore.getState().setDialog(null)
@@ -102,6 +146,35 @@ export function ProjectInfoDialog() {
             ['프로젝트 파일', projectPath ? fileName(projectPath) : '이름 없음 · 영상 옆에 자동 저장', projectPath ?? undefined],
             ['편집 중인 SRT', srtPath ? fileName(srtPath) : '없음', srtPath ?? undefined]
           ]} />
+        </section>
+
+        <section className="info-section" aria-labelledby="info-workflow">
+          <h3 id="info-workflow">작업 진행 단계</h3>
+          {summary?.interruptedStep && (
+            <div className="callout warning-callout" role="alert">
+              <strong>이전 작업이 &lsquo;{summary.interruptedStep.label}&rsquo; 단계에서 중단되었습니다</strong>
+              <p>비정상 종료 등으로 진행 기록이 완료되지 않았습니다. 아래 상태를 확인한 뒤 상단 도구 막대에서 해당 단계부터 다시 실행해 주세요.</p>
+            </div>
+          )}
+          <ol className="workflow-steps" aria-label="프로젝트 작업 진행 단계">
+            {visibleWorkflowSteps.map((step) => {
+              const badgeLabel = step.inferred ? `${WORKFLOW_STATUS_LABELS[step.status]} · 추정` : WORKFLOW_STATUS_LABELS[step.status]
+              const timeText = workflowTimeText(step)
+              return (
+                <li key={step.key} className={'workflow-step ' + step.status}>
+                  <span className="workflow-icon"><WorkflowIcon status={step.status} /></span>
+                  <div className="workflow-text">
+                    <div className="workflow-heading">
+                      <span className="workflow-label">{step.label}</span>
+                      <span className={'workflow-badge ' + step.status}>{badgeLabel}</span>
+                    </div>
+                    {step.detail && <span className="workflow-detail">{step.detail}</span>}
+                  </div>
+                  {timeText && <span className="workflow-time">{timeText}</span>}
+                </li>
+              )
+            })}
+          </ol>
         </section>
 
         <section className="info-section" aria-labelledby="info-stt">

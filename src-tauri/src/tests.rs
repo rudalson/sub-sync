@@ -54,6 +54,61 @@ fn electron_project_format_round_trips_without_losing_anchors() {
     );
 }
 #[test]
+fn project_workflow_round_trips_and_validates_keys_and_statuses() {
+    let mut project = fixture();
+    let mut workflow = std::collections::BTreeMap::new();
+    workflow.insert(
+        "transcribe".to_string(),
+        project::WorkflowStepRecord {
+            status: "done".to_string(),
+            detail: Some("자막 10개".to_string()),
+            started_at: Some("2026-12-26T10:00:00.000Z".to_string()),
+            finished_at: Some("2026-12-26T10:05:00.000Z".to_string()),
+        },
+    );
+    workflow.insert(
+        "group".to_string(),
+        project::WorkflowStepRecord {
+            status: "running".to_string(),
+            detail: None,
+            started_at: Some("2026-12-26T10:06:00.000Z".to_string()),
+            finished_at: None,
+        },
+    );
+    project.workflow = Some(workflow);
+
+    let json = serde_json::to_string(&project).unwrap();
+    let restored = project::parse(&json).unwrap();
+    assert_eq!(
+        serde_json::to_value(restored).unwrap(),
+        serde_json::to_value(&project).unwrap()
+    );
+
+    let mut bad_key = project.clone();
+    bad_key.workflow.as_mut().unwrap().insert(
+        "unknown".to_string(),
+        project::WorkflowStepRecord {
+            status: "done".to_string(),
+            detail: None,
+            started_at: None,
+            finished_at: None,
+        },
+    );
+    assert!(bad_key.validate().is_err());
+
+    let mut bad_status = project;
+    bad_status.workflow.as_mut().unwrap().insert(
+        "refine".to_string(),
+        project::WorkflowStepRecord {
+            status: "broken".to_string(),
+            detail: None,
+            started_at: None,
+            finished_at: None,
+        },
+    );
+    assert!(bad_status.validate().is_err());
+}
+#[test]
 fn whisper_models_count_as_downloaded_only_with_their_weights() {
     let dir = TestDirectory::new();
     let snapshot = |repo: &str| {

@@ -37,7 +37,8 @@ import { transcriptionRecord } from '../../shared/transcription'
 import { applyTranslations, glossaryTerms, translationCues, translationTarget } from '../../shared/translate'
 import { parseVideoUrl } from '../../shared/videoImport'
 import { pickFace } from '../../shared/fonts'
-import type { Clip, FontFace, MediaInfo, OpenedProject, ProjectFile, ProjectSubtitle, SavedProject, Settings, TranscriptionRecord, TranslateCue, VideoInfo, Word } from '../../shared/types'
+import { clearWorkflowSteps, resolveWorkflow, setWorkflowStep, workflowSummary } from '../../shared/workflow'
+import type { Clip, FontFace, MediaInfo, OpenedProject, ProjectFile, ProjectSubtitle, ProjectWorkflow, SavedProject, Settings, TranscriptionRecord, TranslateCue, VideoInfo, Word, WorkflowStepKey, WorkflowStepRecord } from '../../shared/types'
 import { captionFont, loadFonts } from './fonts'
 import { restorePlayback, usePlayback } from './player'
 
@@ -46,6 +47,7 @@ const HISTORY_LIMIT = 100
 
 let restoringProject = false
 let savingProject = false
+let pendingRefine: { startedAt: string; previous?: WorkflowStepRecord } | null = null
 
 /**
  * Korean finished by an interrupted agent translation, kept for the same English source so the
@@ -135,6 +137,8 @@ interface State {
   videoInfo: VideoInfo | null
   /** What produced the recognised words; saved in the project. */
   transcription: TranscriptionRecord | null
+  /** Per-stage progress saved with the project so crashes show where work stopped. */
+  workflow: ProjectWorkflow
   projectPath: string | null
   projectSubtitles: ProjectSubtitle[]
   projectDirty: boolean
@@ -213,6 +217,29 @@ export const useStore = create<State>((set, get) => {
   const commit = (clips: Clip[]) =>
     set((state) => ({ clips, past: [...state.past, state.clips].slice(-HISTORY_LIMIT), future: [] }))
 
+  const commitWorkflow = (
+    key: WorkflowStepKey,
+    record: WorkflowStepRecord | undefined,
+    options?: { clearDownstream?: boolean }
+  ) => {
+    const state = get()
+    if (!state.media) return
+    const workflow = record
+      ? setWorkflowStep(state.workflow, key, record, { clearDownstream: options?.clearDownstream })
+      : clearWorkflowSteps(state.workflow, [key])
+    set({ workflow })
+    scheduleAutosave(get())
+  }
+
+  const flushWorkflow = async (
+    key: WorkflowStepKey,
+    record: WorkflowStepRecord | undefined,
+    options?: { clearDownstream?: boolean }
+  ) => {
+    commitWorkflow(key, record, options)
+    await flushAutosave().catch(() => {})
+  }
+
   async function refreshProjectSubtitles() {
     const { media, projectPath, mediaSession } = get()
     if (!media) return
@@ -244,17 +271,36 @@ export const useStore = create<State>((set, get) => {
       Math.abs(full.media.duration - media.duration) > 0.001
     )
     restoringProject = true
+    pendingRefine = null
+    const restoredClips = project?.clips ?? []
+    const restoredVideoInfo = full?.videoInfo ?? null
+    const restoredTranscription = full?.transcription ?? null
+    const restoredWorkflow = full?.workflow ?? {}
+    const restoredSummary = project
+      ? workflowSummary(resolveWorkflow({
+        workflow: restoredWorkflow,
+        clips: restoredClips,
+        transcription: restoredTranscription,
+        videoInfo: restoredVideoInfo,
+        activeRun: false
+      }))
+      : null
+    const restoreMessage = !project ? null
+      : restoredSummary?.interruptedStep
+        ? `이전 작업이 '${restoredSummary.interruptedStep.label}' 단계에서 중단된 프로젝트를 복원했습니다. 프로젝트 정보에서 진행 상태를 확인할 수 있습니다.`
+        : '프로젝트를 복원했습니다. 음성 인식 없이 편집을 이어갈 수 있습니다.'
     try {
       restorePlayback(playback, media.duration)
       set({
         media,
         peaks,
-        clips: project?.clips ?? [],
+        clips: restoredClips,
         past: [],
         future: [],
         srtPath: full?.srtPath ?? null,
-        videoInfo: full?.videoInfo ?? null,
-        transcription: full?.transcription ?? null,
+        videoInfo: restoredVideoInfo,
+        transcription: restoredTranscription,
+        workflow: restoredWorkflow,
         projectPath,
         projectSubtitles: [],
         projectDirty: !projectPath || !full || mediaChanged || (!full.waveform && peaks !== null),
@@ -265,7 +311,7 @@ export const useStore = create<State>((set, get) => {
         dialog: null,
         dragHint: null,
         refinement: null,
-        message: project ?'프로젝트를 복원했습니다. 음성 인식 없이 편집을 이어갈 수 있습니다.' : null
+        message: restoreMessage
       })
     } finally {
       restoringProject = false
@@ -297,7 +343,10 @@ export const useStore = create<State>((set, get) => {
     if (!media) return { end: 'failed', detail: '열린 영상이 없습니다.' }
     const { hotwords } = parseDictionary(settings.dictionary)
     const words: Word[] = []
-    const startedAt = new Date()
+    const startedAtDate = new Date()
+    const startedAt = startedAtDate.toISOString()
+    const previous = get().workflow.transcribe
+    await flushWorkflow('transcribe', { status: 'running', startedAt })
 
     return new Promise((resolve) => {
       let finished = false
@@ -308,9 +357,19 @@ export const useStore = create<State>((set, get) => {
         set({ job: null, message })
         resolve(result)
       }
-      const fail = (message: string) => finish(`음성 인식 실패: ${message}`, { end: 'failed', detail: message })
+      const fail = (message: string) => {
+        commitWorkflow('transcribe', { status: 'failed', detail: message, startedAt, finishedAt: new Date().toISOString() })
+        void flushAutosave().catch(() => {})
+        finish(`음성 인식 실패: ${message}`, { end: 'failed', detail: message })
+      }
       const cancel = () => {
         void api.cancelStt()
+        if (previous?.status === 'done' && !get().pipeline) {
+          commitWorkflow('transcribe', previous)
+        } else {
+          commitWorkflow('transcribe', { status: 'cancelled', startedAt, finishedAt: new Date().toISOString() })
+        }
+        void flushAutosave().catch(() => {})
         finish(null, { end: 'cancelled' })
       }
       const setJob = (label: string, progress: number | null) => set({ job: { label, progress, cancel } })
@@ -333,10 +392,17 @@ export const useStore = create<State>((set, get) => {
             fail(event.message)
             break
           case 'done': {
+            const finishedAtDate = new Date()
             const next = clipsFromTranscript(words, clips, get().settings)
             commit(next)
-            set({ transcription: transcriptionRecord(event, settings.stt, startedAt, new Date()) })
+            set({ transcription: transcriptionRecord(event, settings.stt, startedAtDate, finishedAtDate) })
             const done = `자막 ${next.length}개 생성 완료 (${event.device === 'cuda' ? 'GPU' : 'CPU'})`
+            commitWorkflow(
+              'transcribe',
+              { status: 'done', detail: done, startedAt, finishedAt: finishedAtDate.toISOString() },
+              { clearDownstream: true }
+            )
+            void flushAutosave().catch(() => {})
             finish(done, { end: 'done', detail: done, language: event.language })
             break
           }
@@ -381,6 +447,7 @@ export const useStore = create<State>((set, get) => {
       if (cancelled && downloading) requestCancel()
       else if (downloading) set({ job: { ...event, cancel } })
     })
+    const startedAt = new Date().toISOString()
     set({ importError: null, job: { label: '영상 URL 확인 중', progress: null, cancel } })
     try {
       await flushAutosave()
@@ -395,6 +462,7 @@ export const useStore = create<State>((set, get) => {
       await applyProject(media, project, null)
       // Saved with the project right away, so the clean-up still has it after a restart.
       if (info) set({ videoInfo: info })
+      await flushWorkflow('import', { status: 'done', detail: baseName(path), startedAt, finishedAt: new Date().toISOString() })
       set({ message: `영상을 가져왔습니다: ${path}` })
       return { end: 'done', detail: baseName(path) }
     } catch (error) {
@@ -452,9 +520,15 @@ export const useStore = create<State>((set, get) => {
   /** 문장으로 묶기 with its defaults; sentences pySBD leaves too long go to the agent before the result is applied. */
   async function groupIntoSentences(): Promise<StepEnd> {
     const { clips, mediaSession } = get()
+    const startedAt = new Date().toISOString()
     const words = allWords(clips)
-    if (words.length === 0) return { end: 'skipped', detail: '단어 정보가 없습니다.' }
+    if (words.length === 0) {
+      const detail = '단어 정보가 없습니다.'
+      await flushWorkflow('group', { status: 'skipped', detail, startedAt, finishedAt: new Date().toISOString() })
+      return { end: 'skipped', detail }
+    }
     let cancelled = false
+    await flushWorkflow('group', { status: 'running', startedAt })
     set({ job: { label: '문장 경계 분석 중', progress: null } })
     try {
       let ends = await api.sentenceBoundaries(words.map((word) => word.text))
@@ -472,17 +546,27 @@ export const useStore = create<State>((set, get) => {
           ends = mergeSplitEnds(ends, spans, results)
           note = ` · 긴 문장 ${spans.length}개를 Agent가 나눔`
         } catch (error) {
-          if (cancelled) return { end: 'cancelled' }
+          if (cancelled) {
+            await flushWorkflow('group', { status: 'cancelled', startedAt, finishedAt: new Date().toISOString() })
+            return { end: 'cancelled' }
+          }
           note = ` · 긴 문장은 나누지 못함 (${errorText(error)})`
         }
       }
-      if (get().clips !== clips || get().mediaSession !== mediaSession) return { end: 'cancelled' }
+      if (get().clips !== clips || get().mediaSession !== mediaSession) {
+        await flushWorkflow('group', { status: 'cancelled', startedAt, finishedAt: new Date().toISOString() })
+        return { end: 'cancelled' }
+      }
       const grouped = groupSentences(clips, ends).clips
       commit(grouped)
+      const detail = `문장 ${grouped.length}개${note}`
+      await flushWorkflow('group', { status: 'done', detail, startedAt, finishedAt: new Date().toISOString() })
       set({ message: `문장 단위로 자막 ${grouped.length}개를 적용했습니다.` })
-      return { end: 'done', detail: `문장 ${grouped.length}개${note}` }
+      return { end: 'done', detail }
     } catch (error) {
-      return { end: 'failed', detail: errorText(error) }
+      const detail = errorText(error)
+      await flushWorkflow('group', { status: 'failed', detail, startedAt, finishedAt: new Date().toISOString() })
+      return { end: 'failed', detail }
     } finally {
       if (get().mediaSession === mediaSession) set({ job: null })
     }
@@ -497,6 +581,7 @@ export const useStore = create<State>((set, get) => {
     srtPath: null,
     videoInfo: null,
     transcription: null,
+    workflow: {},
     projectPath: null,
     projectSubtitles: [],
     projectDirty: false,
@@ -574,6 +659,7 @@ export const useStore = create<State>((set, get) => {
             current.peaks !== state.peaks || current.srtPath !== project.srtPath ||
             (current.videoInfo ?? undefined) !== project.videoInfo ||
             (current.transcription ?? undefined) !== project.transcription ||
+            (Object.keys(current.workflow).length > 0 ? current.workflow : undefined) !== project.workflow ||
             playback.time !== project.playback.time || playback.rate !== project.playback.rate ||
             current.follow !== project.playback.follow
           if (!dirty) {
@@ -671,6 +757,7 @@ export const useStore = create<State>((set, get) => {
         if (!proceed) return
       }
       commit(closeSubtitleGaps(segmentWords(words, settings.segment)))
+      commitWorkflow('group', undefined)
     },
 
     applySentenceBoundary(sourceClips, sentenceEnds, options = {}) {
@@ -681,6 +768,7 @@ export const useStore = create<State>((set, get) => {
       try {
         const { clips } = groupSentences(sourceClips, sentenceEnds, options)
         commit(clips)
+        void flushWorkflow('group', { status: 'done', detail: `문장 ${clips.length}개`, finishedAt: new Date().toISOString() })
         set({ dialog: null, message: `문장 단위로 자막 ${clips.length}개를 적용했습니다.` })
         return true
       } catch (error) {
@@ -730,10 +818,16 @@ export const useStore = create<State>((set, get) => {
       }
       if (get().job || get().mediaSession !== mediaSession) return { end: 'cancelled' }
 
+      const startedAt = new Date().toISOString()
+      const previous = get().workflow.translate
       const draft = translationDraftFor(cues)
       const unsubscribe = api.onTranslateProgress((event) => {
         for (const line of event.translations) draft.done.set(line.id, line.text)
         if (get().mediaSession !== mediaSession) return
+        if (event.translations.length > 0) {
+          commitWorkflow('translate', { status: 'running', startedAt, detail: `${draft.done.size}/${cues.length} 번역 중` })
+          void flushAutosave().catch(() => {})
+        }
         set((state) => (state.job ? { job: { ...state.job, label: event.label, progress: event.progress } } : {}))
       })
       let cancelled = false
@@ -741,6 +835,11 @@ export const useStore = create<State>((set, get) => {
         cancelled = true
         void api.cancelAgentTranslate()
       }
+      await flushWorkflow('translate', {
+        status: 'running',
+        startedAt,
+        ...(draft.done.size > 0 ? { detail: `${draft.done.size}/${cues.length} 번역 중` } : {})
+      })
       set({ dialog: null, job: { label: 'Agent 번역 준비 중', progress: draft.done.size / cues.length, cancel } })
 
       try {
@@ -755,16 +854,29 @@ export const useStore = create<State>((set, get) => {
         commit(translated)
         // Written as a companion of the project, so the language buttons can switch back to it.
         const path = await api.saveSrt(serializeSrt(translated), targetPath, targetPath)
+        const detail = `자막 ${cues.length}개 · ${fileName} 저장`
         set({ srtPath: path ?? targetPath, message: `Agent 번역을 마치고 저장했습니다: ${fileName}` })
+        await flushWorkflow('translate', { status: 'done', detail, startedAt, finishedAt: new Date().toISOString() })
         await refreshProjectSubtitles()
-        return { end: 'done', detail: `자막 ${cues.length}개 · ${fileName} 저장` }
+        return { end: 'done', detail }
       } catch (error) {
         if (get().mediaSession !== mediaSession) return { end: 'cancelled' }
         const kept = draft.done.size > 0 && draft.done.size < cues.length
           ? ` 번역한 ${draft.done.size}/${cues.length}개는 기억해 두었다가 다시 시작하면 이어서 번역합니다.`
           : ''
-        set({ message: `Agent 번역 실패: ${errorText(error)}${kept}` })
-        return { end: cancelled ? 'cancelled' : 'failed', detail: `${errorText(error)}${kept}` }
+        const detail = `${errorText(error)}${kept}`
+        if (cancelled && previous?.status === 'done' && !get().pipeline) {
+          await flushWorkflow('translate', previous)
+        } else {
+          await flushWorkflow('translate', {
+            status: cancelled ? 'cancelled' : 'failed',
+            detail,
+            startedAt,
+            finishedAt: new Date().toISOString()
+          })
+        }
+        set({ message: `Agent 번역 실패: ${detail}` })
+        return { end: cancelled ? 'cancelled' : 'failed', detail }
       } finally {
         unsubscribe()
         if (get().mediaSession === mediaSession) set({ job: null })
@@ -772,30 +884,84 @@ export const useStore = create<State>((set, get) => {
     },
 
     async startRefine() {
-      const { refinement } = await requestRefinement()
-      if (!refinement) return
-      if (refinement.corrections.length === 0) {
-        const unchecked = refinement.failed > 0 ? ` 일부 구간(${refinement.failed}곳)은 응답을 받지 못해 그대로 두었습니다.` : ''
-        set({ message: `영어 다듬기: 고칠 곳을 찾지 못했습니다.${unchecked}` })
+      const startedAt = new Date().toISOString()
+      const previous = get().workflow.refine
+      await flushWorkflow('refine', { status: 'running', startedAt })
+      const { refinement, ...result } = await requestRefinement()
+      if (!refinement) {
+        if (result.end === 'cancelled' && previous?.status === 'done') {
+          await flushWorkflow('refine', previous)
+        } else {
+          await flushWorkflow('refine', {
+            status: result.end === 'failed' ? 'failed' : result.end === 'skipped' ? 'skipped' : 'cancelled',
+            detail: result.detail,
+            startedAt,
+            finishedAt: new Date().toISOString()
+          })
+        }
         return
       }
+      if (refinement.corrections.length === 0) {
+        const unchecked = refinement.failed > 0 ? ` · 응답 없는 구간 ${refinement.failed}곳은 그대로` : ''
+        const messageUnchecked = refinement.failed > 0 ? ` 일부 구간(${refinement.failed}곳)은 응답을 받지 못해 그대로 두었습니다.` : ''
+        await flushWorkflow('refine', {
+          status: 'done',
+          detail: `고칠 곳 없음${unchecked}`,
+          startedAt,
+          finishedAt: new Date().toISOString()
+        })
+        set({ message: `영어 다듬기: 고칠 곳을 찾지 못했습니다.${messageUnchecked}` })
+        return
+      }
+      pendingRefine = { startedAt, previous }
+      await flushWorkflow('refine', { status: 'running', detail: '교정 검토 대기 중', startedAt })
       set({ refinement, dialog: 'refine' })
     },
 
     applyRefinement(chosen, terms) {
       const { refinement, clips, settings } = get()
       if (!refinement) return
+      const meta = pendingRefine
+      pendingRefine = null
       if (clips !== refinement.source) {
+        if (meta?.previous?.status === 'done') {
+          void flushWorkflow('refine', meta.previous)
+        } else {
+          void flushWorkflow('refine', {
+            status: 'cancelled',
+            detail: '교정 검토 중 자막이 변경되어 적용하지 않음',
+            startedAt: meta?.startedAt,
+            finishedAt: new Date().toISOString()
+          })
+        }
         set({ refinement: null, dialog: null, message: '교정을 검토하는 동안 자막이 바뀌어 적용하지 않았습니다. 영어 다듬기를 다시 실행해 주세요.' })
         return
       }
       if (chosen.length > 0) commit(applyCorrections(clips, chosen))
       if (terms.length > 0) get().updateSettings({ dictionary: addDictionaryTerms(settings.dictionary, terms) })
       const added = terms.length > 0 ? `, 단어 사전에 용어 ${terms.length}개 추가` : ''
+      const detail = `교정 ${chosen.length}곳 적용${terms.length > 0 ? ` · 용어 ${terms.length}개 추가` : ''}`
+      void flushWorkflow('refine', { status: 'done', detail, startedAt: meta?.startedAt, finishedAt: new Date().toISOString() })
       set({ refinement: null, dialog: null, message: `영어 대사 ${chosen.length}곳을 다듬었습니다${added}.` })
     },
 
-    dismissRefinement: () => set({ refinement: null, dialog: null }),
+    dismissRefinement() {
+      const meta = pendingRefine
+      pendingRefine = null
+      if (get().workflow.refine?.status === 'running') {
+        if (meta?.previous?.status === 'done') {
+          void flushWorkflow('refine', meta.previous)
+        } else {
+          void flushWorkflow('refine', {
+            status: 'cancelled',
+            detail: '교정을 적용하지 않음',
+            startedAt: meta?.startedAt,
+            finishedAt: new Date().toISOString()
+          })
+        }
+      }
+      set({ refinement: null, dialog: null })
+    },
 
     async runOneShot(url, targetDir) {
       if (get().job || (get().pipeline && !get().pipeline!.outcome)) return
@@ -851,22 +1017,46 @@ export const useStore = create<State>((set, get) => {
       if (recognised.end !== 'done') return stop(halted(recognised))
       if (recognised.language !== 'en') {
         const detail = '영어 대사가 아니라 건너뛰었습니다.'
-        for (const key of ['refine', 'group', 'translate'] as const) update(key, { state: 'skipped', detail })
+        const finishedAt = new Date().toISOString()
+        for (const key of ['refine', 'group', 'translate'] as const) {
+          update(key, { state: 'skipped', detail })
+          commitWorkflow(key, { status: 'skipped', detail, finishedAt })
+        }
+        await flushAutosave().catch(() => {})
         return stop('done')
       }
 
       // Unattended: every correction goes in, the dictionary is left as it is.
       const refined = await run('refine', async (): Promise<StepEnd> => {
+        const startedAt = new Date().toISOString()
+        await flushWorkflow('refine', { status: 'running', startedAt })
         const { refinement, ...result } = await requestRefinement()
-        if (!refinement) return result
+        if (!refinement) {
+          await flushWorkflow('refine', {
+            status: result.end === 'failed' ? 'failed' : result.end === 'skipped' ? 'skipped' : 'cancelled',
+            detail: result.detail,
+            startedAt,
+            finishedAt: new Date().toISOString()
+          })
+          return result
+        }
         const unchecked = refinement.failed > 0 ? ` · 응답 없는 구간 ${refinement.failed}곳은 그대로` : ''
-        if (refinement.corrections.length === 0) return { end: 'done', detail: `고칠 곳 없음${unchecked}` }
-        if (get().clips !== refinement.source) return { end: 'cancelled' }
+        if (refinement.corrections.length === 0) {
+          const detail = `고칠 곳 없음${unchecked}`
+          await flushWorkflow('refine', { status: 'done', detail, startedAt, finishedAt: new Date().toISOString() })
+          return { end: 'done', detail }
+        }
+        if (get().clips !== refinement.source) {
+          await flushWorkflow('refine', { status: 'cancelled', startedAt, finishedAt: new Date().toISOString() })
+          return { end: 'cancelled' }
+        }
         commit(applyCorrections(refinement.source, refinement.corrections))
         const words = refinement.corrections.filter((correction) => correction.kind === 'word').length
         const style = refinement.corrections.length - words
+        const detail = `단어 ${words}곳 · 문장부호·대소문자 ${style}곳 고침${unchecked}`
+        await flushWorkflow('refine', { status: 'done', detail, startedAt, finishedAt: new Date().toISOString() })
         set({ message: `영어 대사 ${refinement.corrections.length}곳을 다듬었습니다.` })
-        return { end: 'done', detail: `단어 ${words}곳 · 문장부호·대소문자 ${style}곳 고침${unchecked}` }
+        return { end: 'done', detail }
       })
       // A failed clean-up leaves the words as heard; grouping and translating still work on them.
       if (refined.end === 'cancelled') return stop('cancelled')
@@ -920,7 +1110,8 @@ function projectSnapshot(state: State, playback = usePlayback.getState()): Proje
     playback: { time: playback.time, rate: playback.rate, follow: state.follow },
     srtPath: state.srtPath,
     videoInfo: state.videoInfo,
-    transcription: state.transcription
+    transcription: state.transcription,
+    workflow: state.workflow
   })
 }
 
@@ -956,7 +1147,7 @@ useStore.subscribe((state, previous) => {
   if (restoringProject || state.mediaSession !== previous.mediaSession || !state.media) return
   if (state.clips === previous.clips && state.settings === previous.settings && state.peaks === previous.peaks &&
     state.follow === previous.follow && state.srtPath === previous.srtPath && state.videoInfo === previous.videoInfo &&
-    state.transcription === previous.transcription) return
+    state.transcription === previous.transcription && state.workflow === previous.workflow) return
   if (!state.projectDirty) useStore.setState({ projectDirty: true })
   scheduleAutosave(state)
 })

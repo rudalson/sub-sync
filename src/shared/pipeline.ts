@@ -5,7 +5,7 @@ import { segmentWords } from './segment'
 import { reconstructSentencesWithPreservation, type SentenceBoundaryOptions } from './sentenceBoundary'
 import { parseSrt } from './srt'
 import { closeSubtitleGaps } from './timing'
-import { PEAKS_PER_SECOND, type Clip, type MediaInfo, type ProjectFile, type Settings, type TranscriptionRecord, type VideoInfo, type Word } from './types'
+import { PEAKS_PER_SECOND, type Clip, type MediaInfo, type ProjectFile, type ProjectWorkflow, type Settings, type TranscriptionRecord, type VideoInfo, type Word } from './types'
 
 /** Editing steps shared by the desktop editor and the command line, free of any UI or process code. */
 
@@ -63,10 +63,11 @@ export interface ProjectState {
   srtPath: string | null
   videoInfo?: VideoInfo | null
   transcription?: TranscriptionRecord | null
+  workflow?: ProjectWorkflow | null
 }
 
 /** The saved project never keeps the generated playback URL. */
-export function buildProject({ media, clips, settings, peaks, playback, srtPath, videoInfo, transcription }: ProjectState): ProjectFile {
+export function buildProject({ media, clips, settings, peaks, playback, srtPath, videoInfo, transcription, workflow }: ProjectState): ProjectFile {
   const { url: _url, ...source } = media
   return {
     format: 'sub-sync', version: 2, media: source,
@@ -76,6 +77,7 @@ export function buildProject({ media, clips, settings, peaks, playback, srtPath,
     playback,
     srtPath,
     ...(videoInfo ? { videoInfo } : {}),
-    ...(transcription ? { transcription } : {})
+    ...(transcription ? { transcription } : {}),
+    ...(workflow && Object.keys(workflow).length > 0 ? { workflow } : {})
   }
 }

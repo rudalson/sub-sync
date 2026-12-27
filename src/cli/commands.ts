@@ -9,6 +9,7 @@ import {
 import { parseProject } from '../shared/project'
 import { serializeSrt } from '../shared/srt'
 import { transcriptionRecord } from '../shared/transcription'
+import { setWorkflowStep } from '../shared/workflow'
 import type { Clip, ProjectFile, SttEvent, SttOptions } from '../shared/types'
 import { atomicWrite, decodeSubtitle, samePath, writeProject, type Runtime } from './runtime'
 
@@ -277,10 +278,19 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
           else if (event.type === 'reset') report.warn('GPU 인식에 실패해 CPU로 처음부터 다시 인식합니다.')
           else if (event.type === 'done') finished = event
         }, io.signal)
-        const transcription = finished ? transcriptionRecord(finished, stt, startedAt, new Date()) : null
+        const finishedAt = new Date()
+        const transcription = finished ? transcriptionRecord(finished, stt, startedAt, finishedAt) : null
         const clips = clipsFromTranscript(result.words, [], settings)
         if (clips.length === 0) report.warn('인식된 음성이 없습니다. 빈 프로젝트를 저장합니다.')
-        save(buildProject({ media, clips, settings, peaks: null, playback: { time: 0, rate: 1, follow: true }, srtPath: null, transcription }), outputs)
+        const workflow = {
+          transcribe: {
+            status: 'done' as const,
+            detail: `자막 ${clips.length}개 생성 완료 (${result.device === 'cuda' ? 'GPU' : 'CPU'})`,
+            startedAt: startedAt.toISOString(),
+            finishedAt: finishedAt.toISOString()
+          }
+        }
+        save(buildProject({ media, clips, settings, peaks: null, playback: { time: 0, rate: 1, follow: true }, srtPath: null, transcription, workflow }), outputs)
         report.result(`자막 ${clips.length}개 생성 완료 (${result.device === 'cuda' ? 'GPU' : 'CPU'}). 저장한 파일:\n${savedTo(outputs)}`,
           { command: name, ...summary(clips), device: result.device, project: outputs.project, srt: outputs.srt ?? null })
         return EXIT.ok
@@ -312,7 +322,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         report.status(`pySBD로 단어 ${words.length}개의 문장 경계를 분석하는 중`)
         const ends = await io.runtime.sentenceBoundaries(words.map((word) => word.text), io.signal)
         const { clips, uncertain } = groupSentences(project.clips, ends, { preserveEdits: options['preserve-edits'] !== false, pauseThreshold, maxDurationThreshold })
-        save({ ...project, clips }, outputs)
+        const workflow = setWorkflowStep(project.workflow ?? {}, 'group', {
+          status: 'done',
+          detail: `문장 ${clips.length}개`,
+          finishedAt: new Date().toISOString()
+        })
+        save({ ...project, clips, workflow }, outputs)
         if (uncertain > 0) report.warn(`확인이 필요한 문장이 ${uncertain}개 있습니다. 데스크톱 앱의 "원문 문장으로 묶기"에서 이유를 볼 수 있습니다.`)
         report.result(`자막 ${project.clips.length}개를 문장 ${clips.length}개로 묶었습니다. 저장한 파일:\n${savedTo(outputs)}`,
           { command: name, ...summary(clips), uncertain, project: outputs.project, srt: outputs.srt ?? null })

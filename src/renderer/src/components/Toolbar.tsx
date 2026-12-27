@@ -1,4 +1,7 @@
 import { Bot, Captions, Combine, Download, FileUp, FileVideo2, FolderOpen, Info, Redo2, Settings, Undo2, Upload, WandSparkles, Zap } from 'lucide-react'
+import { useMemo } from 'react'
+import { resolveWorkflow, workflowSummary, type ResolvedWorkflowStatus, type ResolvedWorkflowStep } from '../../../shared/workflow'
+import type { WorkflowStepKey } from '../../../shared/types'
 import englishFlag from '../assets/flags/us.svg'
 import koreanFlag from '../assets/flags/kr.svg'
 import { usePlayback } from '../player'
@@ -15,13 +18,27 @@ const subtitleLanguages: Record<string, { label: string; flag: string }> = {
   kor: { label: '한국어', flag: koreanFlag }
 }
 
+const STEP_STATUS_LABELS: Record<ResolvedWorkflowStatus, string> = {
+  pending: '미실행',
+  running: '진행 중',
+  interrupted: '진행 중 중단됨',
+  done: '완료',
+  failed: '실패',
+  cancelled: '취소됨',
+  skipped: '건너뜀'
+}
+
 export function Toolbar() {
   const fullscreen = usePlayback((state) => state.fullscreen)
   const media = useStore((state) => state.media)
+  const clips = useStore((state) => state.clips)
+  const transcription = useStore((state) => state.transcription)
+  const videoInfo = useStore((state) => state.videoInfo)
+  const workflow = useStore((state) => state.workflow)
   const projectPath = useStore((state) => state.projectPath)
   const dirty = useStore((state) => state.projectDirty)
-  const hasClips = useStore((state) => state.clips.length > 0)
-  const hasWords = useStore((state) => state.clips.some((clip) => clip.words.length > 0))
+  const hasClips = clips.length > 0
+  const hasWords = clips.some((clip) => clip.words.length > 0)
   const canUndo = useStore((state) => state.past.length > 0)
   const canRedo = useStore((state) => state.future.length > 0)
   const projectSubtitles = useStore((state) => state.projectSubtitles)
@@ -35,6 +52,30 @@ export function Toolbar() {
     : !projectPath ? '프로젝트로 저장해 편집을 이어가세요'
       : dirty ? '저장하지 않은 변경 사항이 있습니다' : '프로젝트 저장됨'
 
+  const workflowSteps = useMemo(
+    () => (media ? resolveWorkflow({ workflow, clips, transcription, videoInfo, activeRun: busy }) : []),
+    [media, workflow, clips, transcription, videoInfo, busy]
+  )
+  const summary = useMemo(() => workflowSummary(workflowSteps), [workflowSteps])
+  const stepMap = useMemo(
+    () => new Map<WorkflowStepKey, ResolvedWorkflowStep>(workflowSteps.map((step) => [step.key, step])),
+    [workflowSteps]
+  )
+  const stepDot = (key: WorkflowStepKey) => {
+    if (!media) return null
+    const step = stepMap.get(key)
+    if (!step || !['done', 'interrupted', 'failed', 'running'].includes(step.status)) return null
+    return <span className={'step-dot ' + step.status} aria-hidden="true" />
+  }
+  const stepTitle = (key: WorkflowStepKey, base?: string) => {
+    if (!media) return base
+    const step = stepMap.get(key)
+    if (!step || step.status === 'pending') return base
+    const label = step.inferred ? `${STEP_STATUS_LABELS[step.status]} · 추정` : STEP_STATUS_LABELS[step.status]
+    const extra = `${label}${step.detail ? ` (${step.detail})` : ''}`
+    return base ? `${base}\n현재 상태: ${extra}` : extra
+  }
+
   return (
     <header className="toolbar" inert={fullscreen}>
       <div className="project-bar glass">
@@ -42,7 +83,20 @@ export function Toolbar() {
           <div className="project-name" title={projectPath ?? media?.path}>{name}</div>
           {status && (
             <div className={media && dirty ? 'project-state unsaved' : 'project-state'}>
-              {media && dirty && <span className="state-dot" aria-hidden="true" />}{status}
+              {media && dirty && <span className="state-dot" aria-hidden="true" />}
+              <span className="project-state-text">{status}</span>
+              {media && summary && (
+                <button
+                  type="button"
+                  className={'workflow-pill ' + summary.tone}
+                  disabled={busy}
+                  title="프로젝트 정보에서 단계별 진행 상태를 봅니다"
+                  onClick={() => useStore.getState().setDialog('projectInfo')}
+                >
+                  <span className="workflow-dot" aria-hidden="true" />
+                  {summary.label}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -74,7 +128,7 @@ export function Toolbar() {
           <button
             disabled={!media || busy}
             onClick={() => useStore.getState().setDialog('projectInfo')}
-            title="영상, 음성 인식에 쓴 모델과 설정, 단어 없이 소리만 있는 구간을 봅니다"
+            title="영상, 작업 진행 단계, 음성 인식에 쓴 모델과 설정, 단어 없이 소리만 있는 구간을 봅니다"
           >
             <Info size={16} aria-hidden="true" />프로젝트 정보
           </button>
@@ -93,27 +147,27 @@ export function Toolbar() {
           <button className="quiet" onClick={() => void useStore.getState().openMedia()}>
             <FileVideo2 size={16} aria-hidden="true" />영상 열기
           </button>
-          <button className="quiet" disabled={!media} onClick={() => useStore.getState().setDialog('stt')}>
-            <Captions size={16} aria-hidden="true" />자막 생성
+          <button className="quiet" disabled={!media} onClick={() => useStore.getState().setDialog('stt')} title={stepTitle('transcribe')}>
+            <Captions size={16} aria-hidden="true" />자막 생성{stepDot('transcribe')}
           </button>
           <button
             className="quiet"
             disabled={busy || !hasWords}
             onClick={() => void useStore.getState().startRefine()}
-            title="Agent가 잘못 들린 단어와 빠진 문장부호를 찾아 고칩니다"
+            title={stepTitle('refine', 'Agent가 잘못 들린 단어와 빠진 문장부호를 찾아 고칩니다')}
           >
-            <WandSparkles size={16} aria-hidden="true" />영어 다듬기
+            <WandSparkles size={16} aria-hidden="true" />영어 다듬기{stepDot('refine')}
           </button>
-          <button className="quiet" disabled={!hasClips} onClick={() => useStore.getState().setDialog('sentenceBoundary')}>
-            <Combine size={16} aria-hidden="true" />문장으로 묶기
+          <button className="quiet" disabled={!hasClips} onClick={() => useStore.getState().setDialog('sentenceBoundary')} title={stepTitle('group')}>
+            <Combine size={16} aria-hidden="true" />문장으로 묶기{stepDot('group')}
           </button>
           <button
             className="quiet"
             disabled={busy || !hasClips}
             onClick={() => useStore.getState().setDialog('agentTranslate')}
-            title="Agent를 사용해 한국어 자막으로 번역합니다"
+            title={stepTitle('translate', 'Agent를 사용해 한국어 자막으로 번역합니다')}
           >
-            <Bot size={16} aria-hidden="true" />Agent 번역
+            <Bot size={16} aria-hidden="true" />Agent 번역{stepDot('translate')}
           </button>
         </div>
         <div className="command-group secondary-tools">

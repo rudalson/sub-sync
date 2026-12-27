@@ -1015,4 +1015,74 @@ describe('영상 한번에', () => {
     expect(useStore.getState().pipeline).not.toBeNull()
     expect(api.notify).not.toHaveBeenCalled()
   })
+
+  it('flushes workflow progress on each step transition and preserves interrupted state on reopen', async () => {
+    api.startAgentRefine.mockResolvedValue({ edits: [], terms: [], rejected: 0, failed: 0 })
+    api.sentenceBoundaries.mockResolvedValue([6])
+    api.startAgentTranslate.mockImplementation(async () => {
+      throw new Error('process killed')
+    })
+
+    await useStore.getState().runOneShot('https://youtu.be/abc123', 'C:\\Videos')
+
+    const snapshots = api.autosaveProject.mock.calls.map(([, saved]) => saved.workflow)
+    expect(snapshots.some((w) => w?.import?.status === 'done')).toBe(true)
+    expect(snapshots.some((w) => w?.transcribe?.status === 'running')).toBe(true)
+    expect(snapshots.some((w) => w?.transcribe?.status === 'done')).toBe(true)
+    expect(snapshots.some((w) => w?.refine?.status === 'running')).toBe(true)
+    expect(snapshots.some((w) => w?.refine?.status === 'done')).toBe(true)
+    expect(snapshots.some((w) => w?.group?.status === 'running')).toBe(true)
+    expect(snapshots.some((w) => w?.group?.status === 'done')).toBe(true)
+    expect(snapshots.some((w) => w?.translate?.status === 'running')).toBe(true)
+    expect(useStore.getState().workflow.translate?.status).toBe('failed')
+
+    const interruptedProject = {
+      ...makeProject(),
+      workflow: {
+        import: { status: 'done' as const, detail: '원본.mp4' },
+        transcribe: { status: 'done' as const, detail: '자막 10개' },
+        group: { status: 'running' as const, startedAt: '2026-12-26T10:00:00.000Z' }
+      }
+    }
+    api.pickProject.mockResolvedValue({ path: 'C:\\Videos\\원본.subsync', project: interruptedProject, media })
+    await useStore.getState().openProject()
+    expect(useStore.getState().workflow).toEqual(interruptedProject.workflow)
+    expect(useStore.getState().message).toContain('문장으로 묶기')
+    expect(useStore.getState().message).toContain('중단')
+  })
+
+  it('tracks manual steps and clears downstream stages when re-transcribing', async () => {
+    api.startAgentRefine.mockResolvedValue({
+      edits: [{ start: 2, end: 4, text: 'Claude Code' }],
+      terms: [],
+      rejected: 0,
+      failed: 0
+    })
+    api.startAgentTranslate.mockResolvedValue([{ id: 1, text: '번역 완료' }])
+    await useStore.getState().openMedia()
+    await useStore.getState().transcribe()
+    expect(useStore.getState().workflow.transcribe?.status).toBe('done')
+
+    await useStore.getState().startRefine()
+    expect(useStore.getState().workflow.refine).toMatchObject({ status: 'running', detail: '교정 검토 대기 중' })
+    const refinement = useStore.getState().refinement!
+    useStore.getState().applyRefinement(refinement.corrections, [])
+    expect(useStore.getState().workflow.refine?.status).toBe('done')
+
+    const currentClips = useStore.getState().clips
+    expect(useStore.getState().applySentenceBoundary(currentClips, [6])).toBe(true)
+    expect(useStore.getState().workflow.group?.status).toBe('done')
+
+    await useStore.getState().startAgentTranslate()
+    expect(useStore.getState().workflow.translate?.status).toBe('done')
+
+    api.confirm.mockResolvedValue(true)
+    await useStore.getState().recut()
+    expect(useStore.getState().workflow.group).toBeUndefined()
+
+    await useStore.getState().transcribe()
+    expect(useStore.getState().workflow.transcribe?.status).toBe('done')
+    expect(useStore.getState().workflow.refine).toBeUndefined()
+    expect(useStore.getState().workflow.translate).toBeUndefined()
+  })
 })

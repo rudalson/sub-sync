@@ -43,10 +43,22 @@ describe('project format', () => {
     ['invalid peak', (p: ReturnType<typeof makeProject>) => { p.waveform!.peaks[0] = 256 }],
     ['nonfinite time', (p: ReturnType<typeof makeProject>) => { p.playback.time = Number.NaN }],
     ['invalid rate', (p: ReturnType<typeof makeProject>) => { p.playback.rate = 100 }],
-    ['invalid settings', (p: ReturnType<typeof makeProject>) => { p.settings.segment.maxDuration = 0 }]
+    ['invalid settings', (p: ReturnType<typeof makeProject>) => { p.settings.segment.maxDuration = 0 }],
+    ['invalid workflow key', (p: ReturnType<typeof makeProject>) => { (p as unknown as Record<string, unknown>).workflow = { unknown: { status: 'done' } } }],
+    ['invalid workflow status', (p: ReturnType<typeof makeProject>) => { (p as unknown as Record<string, unknown>).workflow = { refine: { status: 'broken' } } }]
   ])('rejects %s before opening or overwriting a project', (_, corrupt) => {
     const project = makeProject()
     corrupt(project)
     expect(() => serializeProject(project)).toThrow()
+  })
+
+  it('round-trips workflow stage records', () => {
+    const project = makeProject()
+    project.workflow = {
+      import: { status: 'done', detail: 'talk.mp4', startedAt: '2026-12-26T09:00:00.000Z', finishedAt: '2026-12-26T09:01:00.000Z' },
+      transcribe: { status: 'done', detail: '자막 12개 생성 완료 (GPU)' },
+      group: { status: 'running', startedAt: '2026-12-26T09:10:00.000Z' }
+    }
+    expect(parseProject(serializeProject(project))).toEqual(project)
   })
 })

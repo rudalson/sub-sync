@@ -2,7 +2,7 @@ use crate::files::atomic_write;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -108,6 +108,17 @@ pub struct Playback {
     pub rate: f64,
     pub follow: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStepRecord {
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFile {
@@ -125,6 +136,9 @@ pub struct ProjectFile {
     /// How the words were recognised; projects from before it was recorded have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcription: Option<TranscriptionRecord>,
+    /// Per-stage progress kept so an unexpected crash still shows where processing stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<BTreeMap<String, WorkflowStepRecord>>,
 }
 /// What produced the recognised words, written by the editor when 자막 생성 finishes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -289,6 +303,15 @@ impl ProjectFile {
             || ![0.5, 0.75, 1.0, 1.25, 1.5, 2.0].contains(&self.playback.rate)
         {
             return Err("프로젝트의 재생 정보가 손상되었습니다.".into());
+        }
+        if let Some(workflow) = &self.workflow {
+            const KEYS: &[&str] = &["import", "transcribe", "refine", "group", "translate"];
+            const STATUSES: &[&str] = &["running", "done", "failed", "cancelled", "skipped"];
+            if workflow.iter().any(|(key, record)| {
+                !KEYS.contains(&key.as_str()) || !STATUSES.contains(&record.status.as_str())
+            }) {
+                return Err("프로젝트의 작업 진행 단계 정보가 손상되었습니다.".into());
+            }
         }
         Ok(())
     }

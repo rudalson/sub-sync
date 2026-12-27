@@ -72,6 +72,18 @@ export interface LegacyProjectFile {
 
 export const PEAKS_PER_SECOND = 100
 
+export type WorkflowStepKey = 'import' | 'transcribe' | 'refine' | 'group' | 'translate'
+export type WorkflowStepStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'skipped'
+
+export interface WorkflowStepRecord {
+  status: WorkflowStepStatus
+  detail?: string
+  startedAt?: string
+  finishedAt?: string
+}
+
+export type ProjectWorkflow = Partial<Record<WorkflowStepKey, WorkflowStepRecord>>
+
 /** A project references the original video; generated playback URLs are never persisted. */
 export interface ProjectFile {
   format: 'sub-sync'
@@ -86,6 +98,8 @@ export interface ProjectFile {
   videoInfo?: VideoInfo
   /** How the words were recognised; projects from before it was recorded have none. */
   transcription?: TranscriptionRecord
+  /** Per-stage progress kept so an unexpected crash still shows where processing stopped. */
+  workflow?: ProjectWorkflow
 }
 
 export type TranscriptionEngine = 'faster-whisper' | 'rumble-2-flash'

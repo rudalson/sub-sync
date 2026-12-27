@@ -1,4 +1,5 @@
 import { PEAKS_PER_SECOND, type Clip, type ProjectFile, type SavedProject, type Settings, type Word } from './types'
+import { WORKFLOW_STEP_KEYS, WORKFLOW_STEP_STATUSES } from './workflow'
 
 export const DEFAULT_SETTINGS: Settings = {
   stt: { model: 'large-v3', language: 'en', device: 'auto' },
@@ -30,6 +31,18 @@ function isClips(value: unknown): value is Clip[] {
     if (index > 0 && clip.start < value[index - 1].start) return false
     ids.add(clip.id)
     return true
+  })
+}
+
+function isWorkflow(value: unknown): boolean {
+  if (!record(value)) return false
+  return Object.entries(value).every(([key, entry]) => {
+    if (!WORKFLOW_STEP_KEYS.includes(key as (typeof WORKFLOW_STEP_KEYS)[number])) return false
+    if (!record(entry)) return false
+    if (!WORKFLOW_STEP_STATUSES.includes(entry.status as (typeof WORKFLOW_STEP_STATUSES)[number])) return false
+    return (entry.detail === undefined || text(entry.detail)) &&
+      (entry.startedAt === undefined || text(entry.startedAt)) &&
+      (entry.finishedAt === undefined || text(entry.finishedAt))
   })
 }
 
@@ -72,6 +85,9 @@ export function validateProject(value: unknown): SavedProject {
   if (!record(playback) || !nonnegative(playback.time) || ![0.5, 0.75, 1, 1.25, 1.5, 2].includes(playback.rate as number) ||
     typeof playback.follow !== 'boolean' || !(value.srtPath === null || text(value.srtPath))) {
     throw new Error('프로젝트의 재생 위치 또는 자막 경로가 손상되었습니다.')
+  }
+  if (value.workflow !== undefined && !isWorkflow(value.workflow)) {
+    throw new Error('프로젝트의 작업 진행 단계 정보가 손상되었습니다.')
   }
   // The checks above validate the complete persisted schema, including nested arrays.
   const project = value as unknown as ProjectFile

@@ -131,8 +131,18 @@ kbd {
 .project-bar { position: relative; min-height: 56px; display: flex; align-items: center; gap: 24px; padding: 8px 20px; }
 .project-identity { flex: 1; min-width: 0; }
 .project-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.project-state { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--text); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-state { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--text); font-size: 13px; white-space: nowrap; overflow: hidden; }
+.project-state-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .state-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.toolbar button.workflow-pill { flex-shrink: 0; min-height: 22px; padding: 0 8px; gap: 5px; border-radius: var(--radius-pill); background: var(--ink-2); box-shadow: inset 0 0 0 1px var(--ink-4); color: var(--text-strong); font-size: 12px; font-weight: 550; }
+.toolbar button.workflow-pill:hover:not(:disabled) { background: var(--ink-3); box-shadow: inset 0 0 0 1px var(--ink-5); }
+.toolbar button.workflow-pill.success { background: var(--success-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 40%, transparent); color: var(--success-text); }
+.toolbar button.workflow-pill.warning { background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent); color: var(--warning-text); }
+.workflow-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.step-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; }
+.step-dot.done { background: var(--success); }
+.step-dot.interrupted, .step-dot.failed { background: var(--warning); }
+.step-dot.running { background: var(--accent); animation: dot-pulse 2s ease-in-out infinite; }
 .project-actions, .command-group { display: flex; align-items: center; gap: 8px; }
 .project-actions { flex-shrink: 0; }
 .action-divider { flex-shrink: 0; width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
@@ -403,6 +413,8 @@ button.edge:hover:not(:disabled), button.edge:active:not(:disabled) { background
 
 .callout { padding: 12px; border-radius: var(--radius-md); font-size: 14px; line-height: 1.5; background: var(--ink-1); box-shadow: inset 0 0 0 1px var(--line); }
 .callout.info { background: var(--accent-soft); box-shadow: none; }
+.callout.warning-callout { background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent); }
+.callout.warning-callout strong { color: var(--warning-text); }
 .callout strong { display: block; margin-bottom: 4px; color: var(--text-strong); }
 .callout p { color: var(--text); margin: 0; font-size: 13px; }
 .callout.agent-split { display: flex; flex-direction: column; gap: 6px; }
@@ -469,6 +481,29 @@ button.edge:hover:not(:disabled), button.edge:active:not(:disabled) { background
 .info-list > div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 7px 12px; background: var(--ink-1); font-size: 13px; line-height: 1.5; }
 .info-list dt { color: var(--text); }
 .info-list dd { margin: 0; min-width: 0; color: var(--text-strong); overflow-wrap: anywhere; }
+.workflow-steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.workflow-step { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 8px 12px; background: var(--ink-1); border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--line); }
+.workflow-step.interrupted, .workflow-step.failed { background: color-mix(in srgb, var(--warning) 8%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 35%, transparent); }
+.workflow-step.running { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.workflow-icon { display: grid; place-items: center; height: 22px; color: var(--text-faint); }
+.workflow-step.done .workflow-icon { color: var(--success); }
+.workflow-step.running .workflow-icon { color: var(--accent); }
+.workflow-step.interrupted .workflow-icon, .workflow-step.failed .workflow-icon { color: var(--warning); }
+.workflow-text { display: grid; gap: 3px; min-width: 0; }
+.workflow-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.workflow-label { color: var(--text-strong); font-size: 13.5px; font-weight: 600; line-height: 22px; }
+.workflow-step.pending .workflow-label, .workflow-step.skipped .workflow-label, .workflow-step.cancelled .workflow-label { color: var(--text); }
+.workflow-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: var(--radius-pill); background: var(--ink-2); color: var(--text); font-size: 11.5px; font-weight: 550; }
+.workflow-badge.done { background: var(--success-soft); color: var(--success-text); }
+.workflow-badge.running { background: var(--accent-soft); color: var(--accent-text); }
+.workflow-badge.interrupted, .workflow-badge.failed { background: var(--warning-soft); color: var(--warning-text); }
+.workflow-detail { color: var(--text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.workflow-step.interrupted .workflow-detail, .workflow-step.failed .workflow-detail { color: var(--warning-text); }
+.workflow-time { color: var(--text-faint); font: 12px/22px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+@media (max-width: 560px) {
+  .workflow-step { grid-template-columns: 20px minmax(0, 1fr); }
+  .workflow-time { grid-column: 2; text-align: left; }
+}
 .unheard-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
 .unheard-item { display: grid; grid-template-columns: minmax(150px, auto) 56px 1fr; align-items: center; gap: 12px; width: 100%; min-height: 32px; padding: 0 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 13px; text-align: left; }
 .unheard-item:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--ink-4); color: var(--text-strong); }
